@@ -3,10 +3,37 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"regexp"
+	"sort"
 	"testing"
 
 	"github.com/noomz/artifact-host/internal/domain"
+	"github.com/noomz/artifact-host/internal/render"
 )
+
+// The renderer fetches exactly the CDN origins the content host's CSP names
+// (V19 cites private-sharing V12), so a page renders as viewers see it.
+func TestRendererCDNListMatchesSiteCSP(t *testing.T) {
+	seen := map[string]bool{}
+	for _, o := range regexp.MustCompile(`https://[^ ;]+`).FindAllString(contentCSP, -1) {
+		seen[o] = true
+	}
+	var csp []string
+	for o := range seen {
+		csp = append(csp, o)
+	}
+	list := append([]string{}, render.CDNOrigins...)
+	sort.Strings(csp)
+	sort.Strings(list)
+	if len(csp) != len(list) {
+		t.Fatalf("CSP origins %v, renderer list %v", csp, list)
+	}
+	for i := range csp {
+		if csp[i] != list[i] {
+			t.Fatalf("CSP origins %v, renderer list %v", csp, list)
+		}
+	}
+}
 
 func TestPatchThumbnailsSetting(t *testing.T) {
 	ada, bob, _ := treeClients(t)
