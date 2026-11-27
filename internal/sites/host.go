@@ -162,18 +162,18 @@ func (h *Host) Open(ctx context.Context, actor *domain.Principal, siteID domain.
 	if err != nil {
 		return nil, "", err
 	}
-	if err := ReadErr(actor, chain); err != nil {
+	if err := readErr(actor, chain); err != nil {
 		return nil, "", err
 	}
 	return h.OpenCurrent(ctx, s, filePath)
 }
 
-// ReadErr is why actor may not read the artifact at the head of chain, or
+// readErr is why actor may not read the artifact at the head of chain, or
 // nil. When only an ancestor denies, it is ErrNotFound, as for a node outside
 // the actor's reach. When the artifact's own visibility denies, the answer is
 // what it was before folders: ErrUnauthorized when anonymous, else
 // ErrForbidden.
-func ReadErr(actor *domain.Principal, chain []domain.Node) error {
+func readErr(actor *domain.Principal, chain []domain.Node) error {
 	switch {
 	case domain.Access(actor, chain, domain.NoGrant):
 		return nil
