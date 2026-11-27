@@ -23,11 +23,11 @@ func TestDeleteOwnerOfProject(t *testing.T) {
 	if err := db.CreateTeam(ctx, "t", "Ops"); err != nil {
 		t.Fatal(err)
 	}
-	mine, err := db.CreateProject(ctx, domain.UserOwner("u"), "Empty")
+	mine, err := db.CreateProject(ctx, domain.UserOwner("u"), "Empty", domain.VisInherit, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ours, err := db.CreateProject(ctx, domain.TeamOwner("t"), "Shared")
+	ours, err := db.CreateProject(ctx, domain.TeamOwner("t"), "Shared", domain.VisInherit, "")
 	if err != nil {
 		t.Fatal(err)
 	}

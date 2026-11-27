@@ -296,7 +296,7 @@ func TestMigrationFlagsDefaultProject(t *testing.T) {
 	if err := db.CreateTeam(ctx, "t", "Ops"); err != nil {
 		t.Fatal(err)
 	}
-	team, err := db.CreateProject(ctx, domain.TeamOwner("t"), "Shared")
+	team, err := db.CreateProject(ctx, domain.TeamOwner("t"), "Shared", domain.VisInherit, "")
 	if err != nil {
 		t.Fatal(err)
 	}

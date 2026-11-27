@@ -42,7 +42,7 @@ func treeSetup(t *testing.T) (*Host, *spyStore, domain.Principal, domain.Princip
 
 func mustProject(t *testing.T, h *Host, actor domain.Principal, name string) domain.Node {
 	t.Helper()
-	p, err := h.CreateProject(context.Background(), actor, name)
+	p, err := h.CreateProject(context.Background(), actor, name, "", Sharing{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func mustProject(t *testing.T, h *Host, actor domain.Principal, name string) dom
 
 func mustFolder(t *testing.T, h *Host, actor domain.Principal, project, parent domain.NodeID, name string) domain.Node {
 	t.Helper()
-	f, err := h.CreateFolder(context.Background(), actor, project, parent, name)
+	f, err := h.CreateFolder(context.Background(), actor, project, parent, name, Sharing{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ func TestFolderDepth(t *testing.T) {
 		parent = f.ID
 	}
 	ctx := context.Background()
-	if _, err := h.CreateFolder(ctx, ada, work.ID, parent, "too deep"); !errors.Is(err, domain.ErrInvalid) {
+	if _, err := h.CreateFolder(ctx, ada, work.ID, parent, "too deep", Sharing{}); !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("folder 6 deep: %v", err)
 	}
 	// A two-level folder fits under chain[2] (folders 4 and 5), not under chain[3] (5 and 6).
@@ -232,7 +232,7 @@ func TestProjectsAreOwnerOnly(t *testing.T) {
 	ctx := context.Background()
 	work := mustProject(t, h, ada, "Work")
 	f := mustFolder(t, h, ada, work.ID, "", "Docs")
-	if _, err := h.CreateFolder(ctx, bob, work.ID, "", "x"); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := h.CreateFolder(ctx, bob, work.ID, "", "x", Sharing{}); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("stranger creates folder: %v", err)
 	}
 	if _, err := h.Folder(ctx, bob, f.ID); !errors.Is(err, domain.ErrNotFound) {
@@ -248,7 +248,7 @@ func TestProjectsAreOwnerOnly(t *testing.T) {
 	if err != nil || len(nodes) != 0 {
 		t.Fatalf("stranger lists %+v %v", nodes, err)
 	}
-	if _, err := h.CreateProject(ctx, domain.Principal{Admin: true}, "x"); !errors.Is(err, domain.ErrForbidden) {
+	if _, err := h.CreateProject(ctx, domain.Principal{Admin: true}, "x", "", Sharing{}); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("admin creates project: %v", err)
 	}
 	all, err := h.Projects(ctx, domain.Principal{Admin: true})
@@ -263,7 +263,7 @@ func TestOneLiveDefaultProject(t *testing.T) {
 	if _, err := h.Publish(ctx, ada, PublishIn{Files: html()}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.CreateProject(ctx, ada, "Default"); !errors.Is(err, domain.ErrConflict) {
+	if _, err := h.CreateProject(ctx, ada, "Default", "", Sharing{}); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("second Default: %v", err)
 	}
 	work := mustProject(t, h, ada, "Work")
@@ -334,7 +334,7 @@ func TestDeleteTree(t *testing.T) {
 	if _, err := h.Publish(ctx, ada, PublishIn{Folder: docs.ID, Files: html()}); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("publish into deleting folder: %v", err)
 	}
-	if _, err := h.CreateFolder(ctx, ada, work.ID, "", "late"); !errors.Is(err, domain.ErrConflict) {
+	if _, err := h.CreateFolder(ctx, ada, work.ID, "", "late", Sharing{}); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("folder in deleting project: %v", err)
 	}
 	if err := h.SetPassword(ctx, ada, s1.Site, "correct horse battery"); !errors.Is(err, domain.ErrConflict) {

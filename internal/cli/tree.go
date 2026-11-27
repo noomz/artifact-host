@@ -93,7 +93,7 @@ func cmdProject(args []string) int {
 		}
 		body := map[string]string{"name": pos[0]}
 		if *team != "" {
-			body["team_id"] = *team
+			body["owner_team_id"] = *team
 		}
 		if *visibility != "" {
 			body["visibility"] = *visibility

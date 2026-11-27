@@ -90,7 +90,7 @@ func TestTreeHTTP(t *testing.T) {
 	ada, bob, admin := treeClients(t)
 	page := func() *bytes.Buffer { return tarBody(t, map[string]string{"index.html": "hi"}) }
 
-	for _, body := range []string{`{"name":"x","team_id":"t"}`, `{"name":"x","visibility":"owner"}`, `{"name":"x","extra":1}`, `{"name":"  "}`, `{}`} {
+	for _, body := range []string{`{"name":"x","team_id":"t"}`, `{"name":"x","visibility":"everyone"}`, `{"name":"x","visibility":"team"}`, `{"name":"x","extra":1}`, `{"name":"  "}`, `{}`} {
 		ada.want(http.StatusBadRequest, "POST", "/v1/projects", body, nil)
 	}
 	admin.want(http.StatusForbidden, "POST", "/v1/projects", `{"name":"x"}`, nil)

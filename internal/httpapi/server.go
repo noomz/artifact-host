@@ -280,20 +280,18 @@ func containsFold(name, query string) bool {
 	return false
 }
 
-// patchSite moves the site when parent_id is set, then renames it when name
-// is set. A name-only body behaves as it did before folders existed.
+// patchSite moves, sets visibility, and renames the site, in that order, for
+// each field set. A name-only body behaves as it did before folders existed.
+// Unknown fields are ignored, as they always were here.
 func (s *Server) patchSite(w http.ResponseWriter, r *http.Request) {
 	actor, err := s.principal(r)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	var body struct {
-		Name   *string        `json:"name"`
-		Parent *domain.NodeID `json:"parent_id"`
-	}
+	var body nodePatch
 	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
-	if err := dec.Decode(&body); err != nil || (body.Name == nil && body.Parent == nil) {
+	if err := dec.Decode(&body); err != nil || (body.Name == nil && body.Parent == nil && !body.setsVisibility()) || body.OwnerTeam != nil {
 		writeErr(w, domain.ErrInvalid)
 		return
 	}
@@ -302,22 +300,7 @@ func (s *Server) patchSite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.ErrInvalid)
 		return
 	}
-	id := domain.SiteID(r.PathValue("id"))
-	if body.Parent != nil {
-		if err := s.Host.Move(r.Context(), actor, domain.NodeID(id), domain.KindArtifact, *body.Parent); err != nil {
-			writeErr(w, err)
-			return
-		}
-	}
-	if body.Name == nil {
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	if err := s.Host.RenameSite(r.Context(), actor, id, *body.Name); err != nil {
-		writeErr(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	s.patchNode(w, r, actor, domain.NodeID(r.PathValue("id")), domain.KindArtifact, body)
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {

@@ -218,20 +218,22 @@ WHERE ? OR n.project_id IN (
 )`+byKindName, string(teams), p.Admin, p.User)
 }
 
-func insertProject(ctx context.Context, q queryer, owner domain.ProjectOwner, name string, isDefault bool) (domain.NodeID, error) {
+func insertProject(ctx context.Context, q queryer, owner domain.ProjectOwner, name string, vis domain.Visibility, team domain.TeamID, isDefault bool) (domain.NodeID, error) {
 	if name == domain.DefaultProject && owner.User() != "" && !isDefault {
 		return "", domain.ErrConflict
 	}
 	id := newNodeID()
-	_, err := q.ExecContext(ctx, `INSERT INTO nodes (id, kind, project_id, name, owner_user_id, owner_team_id, visibility, is_default)
-VALUES (?, 'project', ?, ?, ?, ?, 'inherit', ?)`, id, id, name, nullIfEmpty(string(owner.User())), nullIfEmpty(string(owner.Team())), isDefault)
-	return id, uniqueConflict(err)
+	_, err := q.ExecContext(ctx, `INSERT INTO nodes (id, kind, project_id, name, owner_user_id, owner_team_id, visibility, team_id, is_default)
+VALUES (?, 'project', ?, ?, ?, ?, ?, ?, ?)`, id, id, name, nullIfEmpty(string(owner.User())), nullIfEmpty(string(owner.Team())), vis, nullIfEmpty(string(team)), isDefault)
+	return id, unknownTeam(uniqueConflict(err))
 }
 
 // CreateProject returns ErrConflict when a user creates a project named
-// Default, which is reserved for the flagged default project.
-func (m *DB) CreateProject(ctx context.Context, owner domain.ProjectOwner, name string) (domain.Node, error) {
-	id, err := insertProject(ctx, m.sql, owner, name, false)
+// Default, which is reserved for the flagged default project, and ErrInvalid
+// for a team that does not exist. The caller checks that vis and team fit a
+// project.
+func (m *DB) CreateProject(ctx context.Context, owner domain.ProjectOwner, name string, vis domain.Visibility, team domain.TeamID) (domain.Node, error) {
+	id, err := insertProject(ctx, m.sql, owner, name, vis, team, false)
 	if err != nil {
 		return domain.Node{}, err
 	}
@@ -239,8 +241,9 @@ func (m *DB) CreateProject(ctx context.Context, owner domain.ProjectOwner, name 
 }
 
 // CreateFolder adds a folder under a live project or folder. The caller
-// checks that the actor may write the parent.
-func (m *DB) CreateFolder(ctx context.Context, parent domain.NodeID, name string) (domain.Node, error) {
+// checks that the actor may write the parent and that vis and team fit a
+// folder.
+func (m *DB) CreateFolder(ctx context.Context, parent domain.NodeID, name string, vis domain.Visibility, team domain.TeamID) (domain.Node, error) {
 	tx, err := m.sql.BeginTx(ctx, nil)
 	if err != nil {
 		return domain.Node{}, err
@@ -261,9 +264,9 @@ func (m *DB) CreateFolder(ctx context.Context, parent domain.NodeID, name string
 		return domain.Node{}, domain.ErrInvalid
 	}
 	id := newNodeID()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO nodes (id, kind, parent_id, project_id, name, visibility) VALUES (?, 'folder', ?, ?, ?, 'inherit')`,
-		id, p.ID, p.Project, name); err != nil {
-		return domain.Node{}, err
+	if _, err := tx.ExecContext(ctx, `INSERT INTO nodes (id, kind, parent_id, project_id, name, visibility, team_id) VALUES (?, 'folder', ?, ?, ?, ?, ?)`,
+		id, p.ID, p.Project, name, vis, nullIfEmpty(string(team))); err != nil {
+		return domain.Node{}, unknownTeam(err)
 	}
 	n, err := nodeByID(ctx, tx, id)
 	if err != nil {
@@ -440,7 +443,7 @@ func defaultProject(ctx context.Context, q queryer, owner domain.UserID) (domain
 	err := q.QueryRowContext(ctx, `SELECT id FROM nodes WHERE owner_user_id = ? AND is_default = 1`,
 		owner).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return insertProject(ctx, q, domain.UserOwner(owner), domain.DefaultProject, true)
+		return insertProject(ctx, q, domain.UserOwner(owner), domain.DefaultProject, domain.VisInherit, "", true)
 	}
 	return id, err
 }

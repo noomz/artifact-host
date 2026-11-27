@@ -67,11 +67,8 @@ func newV6Tree(t *testing.T) v6Tree {
 func (tr v6Tree) folder(t *testing.T, name string, vis domain.Visibility) domain.NodeID {
 	t.Helper()
 	ctx := context.Background()
-	f, err := tr.db.CreateFolder(ctx, tr.project, name)
+	f, err := tr.db.CreateFolder(ctx, tr.project, name, vis, "")
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := tr.db.SetVisibility(ctx, f.ID, vis, "", now); err != nil {
 		t.Fatal(err)
 	}
 	return f.ID

@@ -64,17 +64,48 @@ func chainIn(byID map[domain.NodeID]domain.Node, n domain.Node) []domain.Node {
 	return chain
 }
 
-// CreateProject creates a project owned by the actor. Admin owns nothing, so
-// it cannot create one.
-func (h *Host) CreateProject(ctx context.Context, actor domain.Principal, name string) (domain.Node, error) {
+// Sharing is a node's own visibility and sharing team. An empty Visibility
+// on a new project or folder means inherit.
+type Sharing struct {
+	Visibility domain.Visibility
+	Team       domain.TeamID
+}
+
+// check returns sh with its default filled in, or ErrInvalid when it does not
+// fit a node of kind: inherit is for projects and folders, team needs a team,
+// and only team takes one.
+func (sh Sharing) check(kind domain.NodeKind) (Sharing, error) {
+	if sh.Visibility == "" && kind != domain.KindArtifact {
+		sh.Visibility = domain.VisInherit
+	}
+	if _, err := domain.ParseNodeVisibility(kind, string(sh.Visibility)); err != nil {
+		return Sharing{}, err
+	}
+	return sh, sh.Visibility.Check(sh.Team)
+}
+
+// CreateProject creates a project owned by the actor or, with ownerTeam, by
+// that team, which the actor must be a member of (V7). Admin owns nothing,
+// so it cannot create one.
+func (h *Host) CreateProject(ctx context.Context, actor domain.Principal, name string, ownerTeam domain.TeamID, sh Sharing) (domain.Node, error) {
 	if actor.User == "" {
 		return domain.Node{}, domain.ErrForbidden
+	}
+	owner := domain.UserOwner(actor.User)
+	if ownerTeam != "" {
+		if !domain.InTeam(actor.Teams, ownerTeam) {
+			return domain.Node{}, domain.ErrForbidden
+		}
+		owner = domain.TeamOwner(ownerTeam)
 	}
 	name, err := domain.NormalizeNodeName(name)
 	if err != nil {
 		return domain.Node{}, err
 	}
-	return h.Meta.CreateProject(ctx, domain.UserOwner(actor.User), name)
+	if sh, err = sh.check(domain.KindProject); err != nil {
+		return domain.Node{}, err
+	}
+	return h.Meta.CreateProject(ctx, owner, name, sh.Visibility, sh.Team)
 }
 
 // Projects returns every node the actor may find, in every project.
@@ -90,7 +121,7 @@ func (h *Host) Projects(ctx context.Context, actor domain.Principal) ([]domain.N
 }
 
 // CreateFolder creates a folder in project, under parent when it is set.
-func (h *Host) CreateFolder(ctx context.Context, actor domain.Principal, project, parent domain.NodeID, name string) (domain.Node, error) {
+func (h *Host) CreateFolder(ctx context.Context, actor domain.Principal, project, parent domain.NodeID, name string, sh Sharing) (domain.Node, error) {
 	p, err := h.node(ctx, actor, project, domain.KindProject, toWrite)
 	if err != nil {
 		return domain.Node{}, err
@@ -99,8 +130,11 @@ func (h *Host) CreateFolder(ctx context.Context, actor domain.Principal, project
 	if err != nil {
 		return domain.Node{}, err
 	}
+	if sh, err = sh.check(domain.KindFolder); err != nil {
+		return domain.Node{}, err
+	}
 	if parent == "" {
-		return h.Meta.CreateFolder(ctx, p[0].ID, name)
+		return h.Meta.CreateFolder(ctx, p[0].ID, name, sh.Visibility, sh.Team)
 	}
 	f, err := h.node(ctx, actor, parent, "", toWrite)
 	if err != nil {
@@ -109,7 +143,7 @@ func (h *Host) CreateFolder(ctx context.Context, actor domain.Principal, project
 	if f[0].Project != p[0].ID {
 		return domain.Node{}, domain.ErrInvalid
 	}
-	return h.Meta.CreateFolder(ctx, f[0].ID, name)
+	return h.Meta.CreateFolder(ctx, f[0].ID, name, sh.Visibility, sh.Team)
 }
 
 // Folder returns a folder and everything under it that the actor may find.
@@ -135,6 +169,30 @@ func (h *Host) RenameNode(ctx context.Context, actor domain.Principal, id domain
 		return err
 	}
 	return h.Meta.RenameNode(ctx, id, name)
+}
+
+// SetVisibility changes a node's own visibility, its sharing team, or both
+// (I.visibility). A nil argument keeps that value, except that a visibility
+// other than team drops the team. See meta.SetVisibility for what it refuses.
+func (h *Host) SetVisibility(ctx context.Context, actor domain.Principal, id domain.NodeID, kind domain.NodeKind, vis *domain.Visibility, team *domain.TeamID) error {
+	chain, err := h.node(ctx, actor, id, kind, toWrite)
+	if err != nil {
+		return err
+	}
+	sh := Sharing{Visibility: chain[0].Visibility, Team: chain[0].Team}
+	if vis != nil {
+		sh.Visibility = *vis
+		if sh.Visibility != domain.VisTeam {
+			sh.Team = ""
+		}
+	}
+	if team != nil {
+		sh.Team = *team
+	}
+	if sh, err = sh.check(chain[0].Kind); err != nil {
+		return err
+	}
+	return h.Meta.SetVisibility(ctx, id, sh.Visibility, sh.Team, h.now())
 }
 
 // Move puts a folder or artifact under parent. See meta.MoveNode for the

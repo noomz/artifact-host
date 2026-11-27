@@ -58,8 +58,18 @@ func TestTreeCommands(t *testing.T) {
 		return n.Parent
 	}
 
-	if code := Main([]string{"project", "create", "Shared", "--team", "t1"}); code != 1 {
-		t.Fatalf("team project exit %d, want 1 (server rejects)", code)
+	if err := db.CreateTeam(ctx, "t1", "Ops"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AddMember(ctx, "t1", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	shared := id("project", "create", "Shared", "--team", "t1", "--visibility", "owner")
+	if n, err := db.Node(ctx, domain.NodeID(shared)); err != nil || n.Owner != domain.TeamOwner("t1") || n.Visibility != domain.VisOwner {
+		t.Fatalf("team project %+v %v", n, err)
+	}
+	if code := Main([]string{"project", "create", "Theirs", "--team", "not-mine"}); code != 1 {
+		t.Fatalf("project for a team alice is not in: exit %d, want 1", code)
 	}
 	project := id("project", "create", "Work")
 	docs := id("folder", "create", project, "Docs")
@@ -100,7 +110,7 @@ func TestTreeCommands(t *testing.T) {
 		Name     string            `json:"name"`
 		Children []json.RawMessage `json:"children"`
 	}
-	if code != 0 || json.Unmarshal([]byte(out), &trees) != nil || len(trees) != 1 || trees[0].Name != "Work 2" || len(trees[0].Children) != 3 {
+	if code != 0 || json.Unmarshal([]byte(out), &trees) != nil || len(trees) != 2 || trees[0].Name != "Shared" || trees[1].Name != "Work 2" || len(trees[1].Children) != 3 {
 		t.Fatalf("project list exit %d: %s", code, out)
 	}
 	if code := Main([]string{"project", "delete", project}); code != 1 {
