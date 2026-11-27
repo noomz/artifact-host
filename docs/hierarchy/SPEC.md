@@ -38,7 +38,7 @@ Data shape:
 - `I.list`: `GET /v1/sites` and `ah list` keep filters `name`, `visibility`, `scope`, full JSON array, same fields. Not rebuilt on search.
 - `I.quota`: `GET /v1/quota` usage and limit for me and my teams. Admin sets limit at `/admin` and `PUT /v1/quotas/{user|team}/{id}`. CLI `ah quota`. Config `ARTIFACT_HOST_DEFAULT_QUOTA`, `ARTIFACT_HOST_KEEP_VERSIONS` (≥1, default 5), `ARTIFACT_HOST_PRUNE` (`off` default until rollback window closes, then `on`).
 - `I.thumb`: `GET /v1/sites/{id}/thumbnail` bearer; `GET /admin/thumbs/{id}` admin session. `thumbnails` setting `on|off|inherit` on any node through `PATCH`. Config `ARTIFACT_HOST_RENDERER_URL` (empty disables).
-- `I.admin`: `/admin` site list shows project/folder path, tags, thumbnail, owner usage vs quota; quota form.
+- `I.admin`: `/admin` site list shows project/folder path, tags, thumbnail; separate Quotas section shows usage vs limit per user and team with a set form. Admin `GET /v1/quota` lists every user and team. Quota sizes accept bytes or whole KiB/MiB/GiB/TiB; `PUT` body `{"bytes": N | "1GiB" | null}` (null = default).
 - `I.deploy`: renderer sidecar `chromedp/headless-shell` in `deploy/docker-compose.yml` on `internal: true` network; DB file backup (stop, copy, start) before upgrade in `deploy/install-proxy-a.sh`.
 
 ## §V
