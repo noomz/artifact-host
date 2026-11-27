@@ -13,7 +13,8 @@ Sites gain a place in a project → folder tree. Access narrows down that tree, 
 | P0 migration framework | T0 | none | main |
 | P1 version lifecycle + sizes + prune | T1 | P0 | P0 |
 | P2 tree, owner-only | T2 | P0 | P0 |
-| P3 resolver + team projects + visibility | T3 | P2 | P2 |
+| P2b Default flag, depth 5 | T2 | P2 | P2 |
+| P3 resolver + team projects + visibility | T3 | P2 | P2, rebased on P2b |
 | P4 tags | T4 | P1, P3 | P3 after P1 merges |
 | P5 search | T5 | P4 | P4 |
 | P6 quota | T6 | P1, P3 | P3 after P1 merges |
