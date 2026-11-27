@@ -248,17 +248,18 @@ func (s *Server) listSites(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	all, err := s.Host.Meta.ListAccessibleSites(r.Context(), actor.User)
+	all, err := s.Host.Sites(r.Context(), actor)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	out := []siteResult{}
 	needle := q.Get("name")
-	for _, site := range all {
-		owned := site.Owner == actor.User
-		team := site.Visibility == domain.VisTeam && domain.InTeam(actor.Teams, site.Team)
-		if (scope == "owned" && !owned) || (scope == "team" && !team) || (visibility != "" && site.Visibility != visibility) || !containsFold(site.Name, needle) {
+	for _, l := range all {
+		site := l.Site
+		// The visibility filter matches the site's own visibility, the value
+		// each row shows; access was decided by Sites.
+		if (scope == "owned" && !l.Owned) || (scope == "team" && !l.InTeam) || (visibility != "" && site.Visibility != visibility) || !containsFold(site.Name, needle) {
 			continue
 		}
 		out = append(out, siteResult{site.ID, site.Name, site.Owner, site.Team, site.Visibility, site.Current, s.BaseURL + "/s/" + string(site.ID) + "/"})

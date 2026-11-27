@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"net/http"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -136,4 +138,75 @@ func TestGrantRulesHTTP(t *testing.T) {
 	admin.want(http.StatusForbidden, "POST", "/v1/sites/"+sharedSite+"/links", `{}`, nil)
 	admin.want(http.StatusForbidden, "PUT", "/v1/sites/"+sharedSite+"/password", `{"password":"long enough"}`, nil)
 	admin.want(http.StatusNoContent, "PATCH", "/v1/folders/"+string(shared.ID), `{"name":"Renamed by admin"}`, nil)
+}
+
+// listIDs returns the ids GET /v1/sites lists for c with query q.
+func listIDs(t *testing.T, c apiClient, q string) []string {
+	t.Helper()
+	rows := decode[[]siteResult](t, c.want(http.StatusOK, "GET", "/v1/sites"+q, nil, nil))
+	ids := []string{}
+	for _, r := range rows {
+		ids = append(ids, string(r.ID))
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+func wantIDs(t *testing.T, who, q string, got []string, want ...string) {
+	t.Helper()
+	if want == nil {
+		want = []string{}
+	}
+	sort.Strings(want)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%s /v1/sites%s = %v, want %v", who, q, got, want)
+	}
+}
+
+// V11: candidates and scope come from project ownership and sharing on the
+// chain, never from who created a site; other users' public sites stay out
+// (root V3).
+func TestSitesListFollowsProjects(t *testing.T) {
+	s, c := teamClients(t)
+	ada, bob, carol, dan := c["ada"], c["bob"], c["carol"], c["dan"]
+	publish := func(cl apiClient, headers map[string]string) string {
+		return decode[map[string]string](t, cl.want(http.StatusCreated, "POST", "/v1/sites", page(t), headers))["id"]
+	}
+
+	ops := decode[nodeResult](t, bob.want(http.StatusCreated, "POST", "/v1/projects", `{"name":"Ops","owner_team_id":"t"}`, nil))
+	byAda := publish(ada, map[string]string{"Project-Id": string(ops.ID), "Visibility": "owner"})
+	mine := publish(ada, map[string]string{"Visibility": "owner"})
+	work := decode[nodeResult](t, ada.want(http.StatusCreated, "POST", "/v1/projects", `{"name":"Work"}`, nil))
+	shared := decode[nodeResult](t, ada.want(http.StatusCreated, "POST", "/v1/projects/"+string(work.ID)+"/folders", `{"name":"Shared","visibility":"team","team_id":"s"}`, nil))
+	inherits := publish(ada, map[string]string{"Folder-Id": string(shared.ID), "Visibility": "public"})
+	narrowed := publish(ada, map[string]string{"Folder-Id": string(shared.ID), "Visibility": "owner"})
+	dansPublic := publish(dan, map[string]string{"Visibility": "public"})
+
+	// bob did not create byAda, but his team owns its project.
+	wantIDs(t, "bob", "", listIDs(t, bob, ""), byAda)
+	wantIDs(t, "bob", "?scope=team", listIDs(t, bob, "?scope=team"), byAda)
+	wantIDs(t, "bob", "?scope=owned", listIDs(t, bob, "?scope=owned"))
+	// carol finds the public site shared with team s through its folder,
+	// not the one that narrows itself to owner.
+	wantIDs(t, "carol", "", listIDs(t, carol, ""), inherits)
+	wantIDs(t, "carol", "?scope=team", listIDs(t, carol, "?scope=team"), inherits)
+	wantIDs(t, "carol", "?scope=owned", listIDs(t, carol, "?scope=owned"))
+	wantIDs(t, "dan", "", listIDs(t, dan, ""), dansPublic)
+	wantIDs(t, "ada", "", listIDs(t, ada, ""), byAda, mine, inherits, narrowed)
+	wantIDs(t, "ada", "?scope=owned", listIDs(t, ada, "?scope=owned"), mine, inherits, narrowed)
+	wantIDs(t, "ada", "?scope=team", listIDs(t, ada, "?scope=team"), byAda)
+	wantIDs(t, "ada", "?visibility=public", listIDs(t, ada, "?visibility=public"), inherits)
+
+	// ada leaves team t. Having created byAda gives her nothing.
+	if err := s.Host.Meta.RemoveMember(context.Background(), "t", "ada"); err != nil {
+		t.Fatal(err)
+	}
+	ada = apiClient{t, ada.base, ada.token}
+	wantIDs(t, "departed ada", "", listIDs(t, ada, ""), mine, inherits, narrowed)
+	ada.want(http.StatusForbidden, "GET", "/s/"+byAda+"/", nil, nil)
+	ada.want(http.StatusForbidden, "PATCH", "/v1/sites/"+byAda, `{"name":"still mine?"}`, nil)
+	ada.want(http.StatusForbidden, "POST", "/v1/sites", page(t), map[string]string{"Site-Id": byAda})
+	ada.want(http.StatusForbidden, "POST", "/v1/sites/"+byAda+"/links", `{}`, nil)
+	ada.want(http.StatusNotFound, "PATCH", "/v1/sites/"+byAda, `{"visibility":"public"}`, nil)
+	wantIDs(t, "bob", "", listIDs(t, bob, ""), byAda)
 }

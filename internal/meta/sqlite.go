@@ -3,6 +3,7 @@ package meta
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -284,8 +285,15 @@ func (m *DB) ListSites(ctx context.Context) ([]domain.Site, error) {
 	return out, rows.Err()
 }
 
-func (m *DB) ListAccessibleSites(ctx context.Context, user domain.UserID) ([]domain.Site, error) {
-	rows, err := m.sql.QueryContext(ctx, `SELECT id, name, owner_id, visibility, COALESCE(team_id, ''), COALESCE(current_version, '') FROM sites WHERE current_version IS NOT NULL AND (owner_id = ? OR (visibility = 'team' AND team_id IN (SELECT team_id FROM team_members WHERE user_id = ?))) ORDER BY name, id`, user, user)
+// LiveSites returns the sites among ids that have a current version, by
+// name, then id.
+func (m *DB) LiveSites(ctx context.Context, ids []domain.SiteID) ([]domain.Site, error) {
+	list, err := json.Marshal(append([]domain.SiteID{}, ids...))
+	if err != nil {
+		return nil, err
+	}
+	rows, err := m.sql.QueryContext(ctx, `SELECT id, name, owner_id, visibility, COALESCE(team_id, ''), COALESCE(current_version, '') FROM sites
+WHERE current_version IS NOT NULL AND id IN (SELECT value FROM json_each(?)) ORDER BY name, id`, string(list))
 	if err != nil {
 		return nil, err
 	}
