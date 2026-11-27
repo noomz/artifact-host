@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"io"
 	"mime"
 	"path"
@@ -22,12 +21,17 @@ import (
 const ReservedDir = "__ah"
 
 type Host struct {
-	Meta *meta.DB
-	Blob blob.Store
+	Meta      *meta.DB
+	Blob      blob.Store
+	Retention Retention
+
+	locks siteLocks
+	now   func() time.Time
+	lease time.Duration
 }
 
 func New(m *meta.DB, b blob.Store) *Host {
-	return &Host{Meta: m, Blob: b}
+	return &Host{Meta: m, Blob: b, Retention: DefaultRetention, now: time.Now, lease: leaseTTL}
 }
 
 type PublishIn struct {
@@ -84,8 +88,7 @@ func (h *Host) Publish(ctx context.Context, actor domain.Principal, in PublishIn
 	if err := vis.Check(team); err != nil {
 		return PublishOut{}, err
 	}
-	// SetCurrent enforces this too. Checking here stops a rejected publish from
-	// leaving files behind.
+	// CommitVersion enforces this too. Checking here refuses before any upload.
 	if existing != nil && vis == domain.VisPublic {
 		active, err := h.Meta.HasActiveGrant(ctx, existing.ID, time.Now())
 		if err != nil {
@@ -116,20 +119,8 @@ func (h *Host) Publish(ctx context.Context, actor domain.Principal, in PublishIn
 		}
 	}
 
-	ver := domain.VersionID(NewID())
-	if err := h.Meta.InsertVersion(ctx, siteID, ver); err != nil {
-		return PublishOut{}, err
-	}
-	for _, f := range files {
-		key := objectKey(siteID, ver, f.Path)
-		if err := h.Blob.Put(ctx, key, f.Body, f.ContentType); err != nil {
-			return PublishOut{}, err
-		}
-	}
-	if err := h.Meta.SetCurrent(ctx, siteID, ver, vis, team, in.Name, time.Now()); err != nil {
-		if errors.Is(err, domain.ErrInvalid) {
-			return PublishOut{}, errPublicWithGrants
-		}
+	ver, err := h.publishVersion(ctx, siteID, files, vis, team, in.Name)
+	if err != nil {
 		return PublishOut{}, err
 	}
 	return PublishOut{Site: siteID, Version: ver}, nil
@@ -179,6 +170,9 @@ func (h *Host) DeleteSite(ctx context.Context, id domain.SiteID) error {
 	if id == "" {
 		return domain.ErrInvalid
 	}
+	unlock := h.locks.lock(id)
+	defer unlock()
+	h.locks.stopUploads(id)
 	if _, err := h.Meta.Site(ctx, id); err != nil {
 		return err
 	}

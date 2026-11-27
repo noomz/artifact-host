@@ -371,10 +371,10 @@ func TestPublicVisibilityAndGrantsExcludeEachOther(t *testing.T) {
 	publish := func(site domain.SiteID, vis domain.Visibility) error {
 		versions++
 		ver := domain.VersionID(fmt.Sprintf("v%d", versions))
-		if err := db.InsertVersion(ctx, site, ver); err != nil {
+		if err := db.BeginVersion(ctx, site, ver, nil, now.Add(time.Minute), now); err != nil {
 			t.Fatal(err)
 		}
-		return db.SetCurrent(ctx, site, ver, vis, "", nil, now)
+		return db.CommitVersion(ctx, site, ver, vis, "", nil, now)
 	}
 
 	setPassword(t, db, siteA, "p")
@@ -415,9 +415,9 @@ func TestPublicVisibilityAndGrantsExcludeEachOther(t *testing.T) {
 	if !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("password on missing site: %v", err)
 	}
-	err = db.SetCurrent(ctx, "missing", "v", domain.VisPublic, "", nil, now)
+	err = db.CommitVersion(ctx, "missing", "v", domain.VisPublic, "", nil, now)
 	if !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("SetCurrent on missing site: %v", err)
+		t.Fatalf("CommitVersion on missing site: %v", err)
 	}
 }
 
