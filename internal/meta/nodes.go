@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 
 	"github.com/noomz/artifact-host/internal/domain"
@@ -94,10 +95,15 @@ func newNodeID() domain.NodeID {
 	return domain.NodeID(hex.EncodeToString(b[:]))
 }
 
-// An artifact's name lives in sites.name, which rename already writes.
+// An artifact's name, visibility, and team live in its sites row, which
+// publish and rename already write. A missing visibility reads as "", which
+// admits no one, so bad data fails closed.
 const nodeCols = `n.id, n.kind, COALESCE(n.parent_id, ''), n.project_id,
 CASE n.kind WHEN 'artifact' THEN COALESCE(s.name, '') ELSE n.name END,
-COALESCE(p.owner_user_id, ''), COALESCE(p.owner_team_id, ''), n.thumbnails, n.state`
+COALESCE(p.owner_user_id, ''), COALESCE(p.owner_team_id, ''),
+COALESCE(CASE n.kind WHEN 'artifact' THEN s.visibility ELSE n.visibility END, ''),
+COALESCE(CASE n.kind WHEN 'artifact' THEN s.team_id ELSE n.team_id END, ''),
+n.thumbnails, n.state`
 
 const nodeJoins = ` JOIN nodes p ON p.id = n.project_id LEFT JOIN sites s ON s.id = n.id`
 
@@ -115,7 +121,7 @@ func scanNode(r interface{ Scan(...any) error }) (domain.Node, error) {
 	var n domain.Node
 	var user domain.UserID
 	var team domain.TeamID
-	if err := r.Scan(&n.ID, &n.Kind, &n.Parent, &n.Project, &n.Name, &user, &team, &n.Thumbnails, &n.State); err != nil {
+	if err := r.Scan(&n.ID, &n.Kind, &n.Parent, &n.Project, &n.Name, &user, &team, &n.Visibility, &n.Team, &n.Thumbnails, &n.State); err != nil {
 		return domain.Node{}, err
 	}
 	n.Owner = domain.UserOwner(user)
@@ -193,11 +199,22 @@ func subtree(ctx context.Context, q queryer, id domain.NodeID) ([]domain.Node, e
 	return nodes, nil
 }
 
-// ProjectTrees returns every node in the projects owned by user, or in all
-// projects when user is empty.
-func (m *DB) ProjectTrees(ctx context.Context, user domain.UserID) ([]domain.Node, error) {
-	return queryNodes(ctx, m.sql, `SELECT `+nodeCols+` FROM nodes n`+nodeJoins+`
-WHERE ? = '' OR p.owner_user_id = ?`+byKindName, user, user)
+// ProjectTrees returns every node of each project where p might find
+// something: projects p or a team of p's owns, and projects with a node
+// whose team visibility names a team of p's. Admin gets every project. The
+// caller narrows the result with domain.Discoverable.
+func (m *DB) ProjectTrees(ctx context.Context, p domain.Principal) ([]domain.Node, error) {
+	teams, err := json.Marshal(append([]domain.TeamID{}, p.Teams...))
+	if err != nil {
+		return nil, err
+	}
+	return queryNodes(ctx, m.sql, `WITH mine(team) AS (SELECT value FROM json_each(?))
+SELECT `+nodeCols+` FROM nodes n`+nodeJoins+`
+WHERE ? OR n.project_id IN (
+  SELECT id FROM nodes WHERE kind = 'project' AND (owner_user_id = ? OR owner_team_id IN mine)
+  UNION SELECT project_id FROM nodes WHERE visibility = 'team' AND team_id IN mine
+  UNION SELECT n2.project_id FROM sites s2 JOIN nodes n2 ON n2.id = s2.id WHERE s2.visibility = 'team' AND s2.team_id IN mine
+)`+byKindName, string(teams), p.Admin, p.User)
 }
 
 func insertProject(ctx context.Context, q queryer, owner domain.ProjectOwner, name string, isDefault bool) (domain.NodeID, error) {
@@ -342,8 +359,9 @@ func moveNode(ctx context.Context, q queryer, id, parent domain.NodeID) error {
 }
 
 // InsertArtifact inserts a site and its artifact node in one transaction.
-// An empty parent means the owner's Default project, created if missing.
-// Empty thumbs means inherit.
+// An empty parent means the creator's Default project, created if missing.
+// Empty thumbs means inherit. The caller checks that the creator may write
+// parent.
 func (m *DB) InsertArtifact(ctx context.Context, s domain.Site, parent domain.NodeID, thumbs domain.Thumbnails) error {
 	tx, err := m.sql.BeginTx(ctx, nil)
 	if err != nil {
@@ -360,7 +378,7 @@ func (m *DB) InsertArtifact(ctx context.Context, s domain.Site, parent domain.No
 		return err
 	}
 	switch {
-	case p.Kind == domain.KindArtifact, p.Owner != domain.UserOwner(s.Owner):
+	case p.Kind == domain.KindArtifact:
 		return domain.ErrInvalid
 	case p.State != domain.StateLive:
 		return domain.ErrConflict

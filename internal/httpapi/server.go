@@ -303,10 +303,6 @@ func (s *Server) patchSite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := domain.SiteID(r.PathValue("id"))
-	if body.Name != nil && actor.User == "" {
-		writeErr(w, domain.ErrUnauthorized)
-		return
-	}
 	if body.Parent != nil {
 		if err := s.Host.Move(r.Context(), actor, domain.NodeID(id), domain.KindArtifact, *body.Parent); err != nil {
 			writeErr(w, err)
@@ -317,12 +313,7 @@ func (s *Server) patchSite(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	name, err := domain.NormalizeName(*body.Name)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	if err := s.Host.Meta.RenameSite(r.Context(), id, actor.User, name); err != nil {
+	if err := s.Host.RenameSite(r.Context(), actor, id, *body.Name); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -372,14 +363,17 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 // onContentHost reports whether anonymous browsers read the site on its content
-// host: a public site, or a private one with an active grant. Pages then never
-// run on the /admin hostname.
+// host: an effectively public site, or a restricted one with an active grant.
+// Pages then never run on the /admin hostname.
 func (s *Server) onContentHost(r *http.Request, id domain.SiteID) (bool, error) {
-	site, err := s.Host.Meta.Site(r.Context(), id)
+	chain, err := s.Host.Meta.Chain(r.Context(), domain.NodeID(id))
 	if err != nil {
 		return false, err
 	}
-	if site.Visibility == domain.VisPublic {
+	if chain[0].Kind != domain.KindArtifact {
+		return false, domain.ErrNotFound
+	}
+	if domain.EffectivePublic(chain) {
 		return true, nil
 	}
 	return s.Host.Meta.HasActiveGrant(r.Context(), id, time.Now())

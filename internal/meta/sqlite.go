@@ -299,22 +299,17 @@ func (m *DB) ListAccessibleSites(ctx context.Context, user domain.UserID) ([]dom
 	return out, rows.Err()
 }
 
-func (m *DB) RenameSite(ctx context.Context, id domain.SiteID, owner domain.UserID, name string) error {
-	res, err := m.sql.ExecContext(ctx, `UPDATE sites SET name = ? WHERE id = ? AND owner_id = ?`, name, id, owner)
+// RenameSite sets a site's name. The caller checks that the actor may write
+// the site.
+func (m *DB) RenameSite(ctx context.Context, id domain.SiteID, name string) error {
+	res, err := m.sql.ExecContext(ctx, `UPDATE sites SET name = ? WHERE id = ?`, name, id)
 	if err != nil {
 		return err
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
 		return err
 	}
-	if n == 0 {
-		if _, err := m.Site(ctx, id); err != nil {
-			return err
-		}
-		return domain.ErrForbidden
-	}
-	return nil
+	return domain.ErrNotFound
 }
 
 func (m *DB) DeleteSite(ctx context.Context, id domain.SiteID) error {

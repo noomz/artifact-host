@@ -6,19 +6,62 @@ import (
 	"github.com/noomz/artifact-host/internal/domain"
 )
 
-// Projects and folders are owner-only: the owning user and admin see and
-// change them, and anyone else gets ErrNotFound, so no ID is revealed.
+// need is what an actor wants to do with a node.
+type need int
 
-// usableNode loads a node the actor may use. A kind other than "" must match.
-func (h *Host) usableNode(ctx context.Context, actor domain.Principal, id domain.NodeID, kind domain.NodeKind) (domain.Node, error) {
-	n, err := h.Meta.Node(ctx, id)
+const (
+	toRead need = iota
+	toWrite
+)
+
+// node loads a node and its chain for actor. A kind other than "" must
+// match. A node outside the actor's discovery scope (V10) is ErrNotFound, so
+// its id does not leak; one the actor can find but not change is
+// ErrForbidden when need is toWrite.
+func (h *Host) node(ctx context.Context, actor domain.Principal, id domain.NodeID, kind domain.NodeKind, need need) ([]domain.Node, error) {
+	chain, err := h.Meta.Chain(ctx, id)
 	if err != nil {
-		return domain.Node{}, err
+		return nil, err
 	}
-	if (kind != "" && n.Kind != kind) || !domain.CanUseNode(actor, n) {
-		return domain.Node{}, domain.ErrNotFound
+	if (kind != "" && chain[0].Kind != kind) || !domain.Discoverable(actor, chain) {
+		return nil, domain.ErrNotFound
 	}
-	return n, nil
+	if need == toWrite && !domain.CanWrite(actor, chain) {
+		return nil, domain.ErrForbidden
+	}
+	return chain, nil
+}
+
+// discoverable keeps the nodes the actor may find. nodes and above together
+// must hold every ancestor of each node up to its project, or that node is
+// dropped. above only completes chains; none of it is returned.
+func discoverable(actor domain.Principal, nodes, above []domain.Node) []domain.Node {
+	byID := make(map[domain.NodeID]domain.Node, len(nodes)+len(above))
+	for _, n := range append(append([]domain.Node{}, nodes...), above...) {
+		byID[n.ID] = n
+	}
+	out := []domain.Node{}
+	for _, n := range nodes {
+		if chain := chainIn(byID, n); chain != nil && domain.Discoverable(actor, chain) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// chainIn walks from n up to its project through byID, or returns nil when
+// an ancestor is missing or the walk loops.
+func chainIn(byID map[domain.NodeID]domain.Node, n domain.Node) []domain.Node {
+	chain := []domain.Node{n}
+	for n.Kind != domain.KindProject {
+		parent, ok := byID[n.Parent]
+		if !ok || len(chain) > len(byID) {
+			return nil
+		}
+		chain = append(chain, parent)
+		n = parent
+	}
+	return chain
 }
 
 // CreateProject creates a project owned by the actor. Admin owns nothing, so
@@ -34,21 +77,21 @@ func (h *Host) CreateProject(ctx context.Context, actor domain.Principal, name s
 	return h.Meta.CreateProject(ctx, domain.UserOwner(actor.User), name)
 }
 
-// Projects returns every node of the projects the actor may see: their own,
-// or all of them for admin.
+// Projects returns every node the actor may find, in every project.
 func (h *Host) Projects(ctx context.Context, actor domain.Principal) ([]domain.Node, error) {
-	if actor.Admin {
-		return h.Meta.ProjectTrees(ctx, "")
-	}
-	if actor.User == "" {
+	if actor.User == "" && !actor.Admin {
 		return nil, domain.ErrUnauthorized
 	}
-	return h.Meta.ProjectTrees(ctx, actor.User)
+	nodes, err := h.Meta.ProjectTrees(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	return discoverable(actor, nodes, nil), nil
 }
 
 // CreateFolder creates a folder in project, under parent when it is set.
 func (h *Host) CreateFolder(ctx context.Context, actor domain.Principal, project, parent domain.NodeID, name string) (domain.Node, error) {
-	p, err := h.usableNode(ctx, actor, project, domain.KindProject)
+	p, err := h.node(ctx, actor, project, domain.KindProject, toWrite)
 	if err != nil {
 		return domain.Node{}, err
 	}
@@ -57,29 +100,34 @@ func (h *Host) CreateFolder(ctx context.Context, actor domain.Principal, project
 		return domain.Node{}, err
 	}
 	if parent == "" {
-		return h.Meta.CreateFolder(ctx, p.ID, name)
+		return h.Meta.CreateFolder(ctx, p[0].ID, name)
 	}
-	f, err := h.usableNode(ctx, actor, parent, "")
+	f, err := h.node(ctx, actor, parent, "", toWrite)
 	if err != nil {
 		return domain.Node{}, err
 	}
-	if f.Project != p.ID {
+	if f[0].Project != p[0].ID {
 		return domain.Node{}, domain.ErrInvalid
 	}
-	return h.Meta.CreateFolder(ctx, f.ID, name)
+	return h.Meta.CreateFolder(ctx, f[0].ID, name)
 }
 
-// Folder returns a folder and everything under it.
+// Folder returns a folder and everything under it that the actor may find.
 func (h *Host) Folder(ctx context.Context, actor domain.Principal, id domain.NodeID) ([]domain.Node, error) {
-	if _, err := h.usableNode(ctx, actor, id, domain.KindFolder); err != nil {
+	chain, err := h.node(ctx, actor, id, domain.KindFolder, toRead)
+	if err != nil {
 		return nil, err
 	}
-	return h.Meta.Subtree(ctx, id)
+	nodes, err := h.Meta.Subtree(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return discoverable(actor, nodes, chain[1:]), nil
 }
 
 // RenameNode renames a project or folder.
 func (h *Host) RenameNode(ctx context.Context, actor domain.Principal, id domain.NodeID, kind domain.NodeKind, name string) error {
-	if _, err := h.usableNode(ctx, actor, id, kind); err != nil {
+	if _, err := h.node(ctx, actor, id, kind, toWrite); err != nil {
 		return err
 	}
 	name, err := domain.NormalizeNodeName(name)
@@ -92,10 +140,10 @@ func (h *Host) RenameNode(ctx context.Context, actor domain.Principal, id domain
 // Move puts a folder or artifact under parent. See meta.MoveNode for the
 // rules.
 func (h *Host) Move(ctx context.Context, actor domain.Principal, id domain.NodeID, kind domain.NodeKind, parent domain.NodeID) error {
-	if _, err := h.usableNode(ctx, actor, id, kind); err != nil {
+	if _, err := h.node(ctx, actor, id, kind, toWrite); err != nil {
 		return err
 	}
-	if _, err := h.usableNode(ctx, actor, parent, ""); err != nil {
+	if _, err := h.node(ctx, actor, parent, "", toWrite); err != nil {
 		return err
 	}
 	return h.Meta.MoveNode(ctx, id, parent)
@@ -104,7 +152,7 @@ func (h *Host) Move(ctx context.Context, actor domain.Principal, id domain.NodeI
 // DeleteNode deletes a project or folder and, with recursive, everything in
 // it. Without recursive a non-empty one is ErrConflict.
 func (h *Host) DeleteNode(ctx context.Context, actor domain.Principal, id domain.NodeID, kind domain.NodeKind, recursive bool) error {
-	if _, err := h.usableNode(ctx, actor, id, kind); err != nil {
+	if _, err := h.node(ctx, actor, id, kind, toWrite); err != nil {
 		return err
 	}
 	nodes, err := h.Meta.BeginDelete(ctx, id, recursive)
@@ -122,7 +170,7 @@ func (h *Host) DeleteNode(ctx context.Context, actor domain.Principal, id domain
 }
 
 // placement is where a publish puts its artifact. An empty parent keeps an
-// existing artifact where it is and puts a new one in its owner's Default
+// existing artifact where it is and puts a new one in its creator's Default
 // project. Empty thumbs keeps the setting.
 type placement struct {
 	parent domain.NodeID
@@ -130,18 +178,14 @@ type placement struct {
 }
 
 // placeArtifact checks a publish's Project-Id and Folder-Id before any file
-// is written: a project or folder the actor cannot use is ErrNotFound, a
-// folder outside the named project or another owner's project ErrInvalid, and
-// a node being deleted ErrConflict.
-func (h *Host) placeArtifact(ctx context.Context, actor domain.Principal, existing *domain.Site, in PublishIn) (placement, error) {
-	if existing != nil {
-		n, err := h.Meta.Node(ctx, domain.NodeID(existing.ID))
-		if err != nil {
-			return placement{}, err
-		}
-		if n.State != domain.StateLive {
-			return placement{}, domain.ErrConflict
-		}
+// is written: a project or folder the actor cannot find is ErrNotFound, one
+// it cannot write ErrForbidden, a folder outside the named project or a
+// project with another owner than the artifact's ErrInvalid, and a node
+// being deleted ErrConflict. existing is the artifact's chain, nil for a new
+// artifact.
+func (h *Host) placeArtifact(ctx context.Context, actor domain.Principal, existing []domain.Node, in PublishIn) (placement, error) {
+	if existing != nil && existing[0].State != domain.StateLive {
+		return placement{}, domain.ErrConflict
 	}
 	p := placement{thumbs: in.Thumbnails}
 	if in.Project == "" && in.Folder == "" {
@@ -151,16 +195,13 @@ func (h *Host) placeArtifact(ctx context.Context, actor domain.Principal, existi
 	if in.Folder != "" {
 		kind, id = domain.KindFolder, in.Folder
 	}
-	t, err := h.usableNode(ctx, actor, id, kind)
+	chain, err := h.node(ctx, actor, id, kind, toWrite)
 	if err != nil {
 		return placement{}, err
 	}
-	owner := actor.User
-	if existing != nil {
-		owner = existing.Owner
-	}
+	t := chain[0]
 	switch {
-	case in.Project != "" && t.Project != in.Project, t.Owner != domain.UserOwner(owner):
+	case in.Project != "" && t.Project != in.Project, existing != nil && t.Owner != existing[0].Owner:
 		return placement{}, domain.ErrInvalid
 	case t.State != domain.StateLive:
 		return placement{}, domain.ErrConflict

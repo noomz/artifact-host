@@ -66,20 +66,21 @@ func (h *Host) Publish(ctx context.Context, actor domain.Principal, in PublishIn
 	}
 
 	var existing *domain.Site
+	var chain []domain.Node
 	if in.Site != "" {
 		s, err := h.Meta.Site(ctx, in.Site)
 		if err != nil {
 			return PublishOut{}, err
 		}
 		existing = &s
-	}
-	if existing != nil && in.Name != nil && actor.User != existing.Owner {
-		return PublishOut{}, domain.ErrForbidden
-	}
-	if !domain.CanWrite(actor, existing) {
-		if actor.User == "" && !actor.Admin {
-			return PublishOut{}, domain.ErrUnauthorized
+		if chain, err = h.Meta.Chain(ctx, domain.NodeID(s.ID)); err != nil {
+			return PublishOut{}, err
 		}
+	}
+	switch {
+	case actor.User == "" && !actor.Admin:
+		return PublishOut{}, domain.ErrUnauthorized
+	case existing != nil && !domain.CanWrite(actor, chain):
 		return PublishOut{}, domain.ErrForbidden
 	}
 
@@ -104,7 +105,7 @@ func (h *Host) Publish(ctx context.Context, actor domain.Principal, in PublishIn
 		}
 	}
 
-	place, err := h.placeArtifact(ctx, actor, existing, in)
+	place, err := h.placeArtifact(ctx, actor, chain, in)
 	if err != nil {
 		return PublishOut{}, err
 	}
@@ -146,13 +147,61 @@ func (h *Host) Open(ctx context.Context, actor *domain.Principal, siteID domain.
 	if err != nil {
 		return nil, "", err
 	}
-	if !domain.CanRead(actor, s) {
-		if actor == nil {
-			return nil, "", domain.ErrUnauthorized
-		}
-		return nil, "", domain.ErrForbidden
+	chain, err := h.Meta.Chain(ctx, domain.NodeID(s.ID))
+	if err != nil {
+		return nil, "", err
+	}
+	if err := ReadErr(actor, chain); err != nil {
+		return nil, "", err
 	}
 	return h.OpenCurrent(ctx, s, filePath)
+}
+
+// ReadErr is why actor may not read the artifact at the head of chain, or
+// nil. When only an ancestor denies, it is ErrNotFound, as for a node outside
+// the actor's reach. When the artifact's own visibility denies, the answer is
+// what it was before folders: ErrUnauthorized when anonymous, else
+// ErrForbidden.
+func ReadErr(actor *domain.Principal, chain []domain.Node) error {
+	switch {
+	case domain.Access(actor, chain, domain.NoGrant):
+		return nil
+	case domain.Access(actor, chain[:1], domain.NoGrant):
+		return domain.ErrNotFound
+	case actor == nil:
+		return domain.ErrUnauthorized
+	default:
+		return domain.ErrForbidden
+	}
+}
+
+// artifact loads a site's chain, or ErrNotFound when id names no site.
+func (h *Host) artifact(ctx context.Context, id domain.SiteID) ([]domain.Node, error) {
+	chain, err := h.Meta.Chain(ctx, domain.NodeID(id))
+	if err != nil {
+		return nil, err
+	}
+	if chain[0].Kind != domain.KindArtifact {
+		return nil, domain.ErrNotFound
+	}
+	return chain, nil
+}
+
+// RenameSite sets or, with "", clears a site's name (V7: project owner or
+// admin).
+func (h *Host) RenameSite(ctx context.Context, actor domain.Principal, id domain.SiteID, name string) error {
+	name, err := domain.NormalizeName(name)
+	if err != nil {
+		return err
+	}
+	chain, err := h.artifact(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !domain.CanWrite(actor, chain) {
+		return domain.ErrForbidden
+	}
+	return h.Meta.RenameSite(ctx, id, name)
 }
 
 // OpenCurrent reads a file from the site's live version. It checks no ACL: the

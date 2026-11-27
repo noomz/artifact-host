@@ -68,7 +68,9 @@ func (o ProjectOwner) User() UserID { return o.user }
 func (o ProjectOwner) Team() TeamID { return o.team }
 
 // Node is a project, folder, or artifact. An artifact's ID is its site ID.
-// Owner is the owner of the node's project, for every kind.
+// Owner is the owner of the node's project, for every kind. Visibility and
+// Team are the node's own access rule: an artifact's come from its site, and
+// a project or folder may have VisInherit, which adds no restriction.
 type Node struct {
 	ID         NodeID
 	Kind       NodeKind
@@ -76,15 +78,19 @@ type Node struct {
 	Project    NodeID
 	Name       string
 	Owner      ProjectOwner
+	Visibility Visibility
+	Team       TeamID
 	Thumbnails Thumbnails
 	State      NodeState
 }
 
-// CanUseNode reports whether p may read or write n. Projects are owner-only
-// until team projects and container visibility exist, so only the owning user
-// and admin qualify.
-func CanUseNode(p Principal, n Node) bool {
-	return p.Admin || (p.User != "" && n.Owner.User() == p.User)
+// ParseNodeVisibility reads a visibility for a node of kind. Only projects
+// and folders take VisInherit.
+func ParseNodeVisibility(kind NodeKind, s string) (Visibility, error) {
+	if Visibility(s) == VisInherit && kind != KindArtifact {
+		return VisInherit, nil
+	}
+	return ParseVisibility(s)
 }
 
 // NormalizeNodeName is NormalizeName that also rejects an empty name, since a

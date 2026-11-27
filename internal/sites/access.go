@@ -27,11 +27,10 @@ func (h *Host) Grants(ctx context.Context, id domain.SiteID) (Access, error) {
 	return Access{HasPassword: hasPassword, Links: links}, nil
 }
 
-// Access returns grant state to the site's owner only.
+// Access returns grant state to those who may create grants (V7).
 func (h *Host) Access(ctx context.Context, actor domain.Principal, id domain.SiteID) (Access, error) {
-	s, err := h.ownedSite(ctx, actor, id)
-	if err != nil {
+	if _, err := h.grantSite(ctx, actor, id); err != nil {
 		return Access{}, err
 	}
-	return h.Grants(ctx, s.ID)
+	return h.Grants(ctx, id)
 }

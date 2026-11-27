@@ -60,11 +60,10 @@ func linkTokenHash(token string) []byte {
 // CreateLink returns the raw token. Only its hash is stored, so the caller's
 // response is the one time anyone sees it.
 func (h *Host) CreateLink(ctx context.Context, actor domain.Principal, id domain.SiteID, label, expiresIn string) (domain.SiteLink, string, error) {
-	s, err := h.ownedSite(ctx, actor, id)
-	if err != nil {
+	if _, err := h.grantSite(ctx, actor, id); err != nil {
 		return domain.SiteLink{}, "", err
 	}
-	label, err = domain.NormalizeName(label)
+	label, err := domain.NormalizeName(label)
 	if err != nil {
 		return domain.SiteLink{}, "", err
 	}
@@ -78,7 +77,7 @@ func (h *Host) CreateLink(ctx context.Context, actor domain.Principal, id domain
 	}
 	token := hex.EncodeToString(b)
 	now := time.Now().UTC()
-	link := domain.SiteLink{ID: domain.LinkID(NewID()), Site: s.ID, Label: label, CreatedAt: now, ExpiresAt: now.Add(ttl)}
+	link := domain.SiteLink{ID: domain.LinkID(NewID()), Site: id, Label: label, CreatedAt: now, ExpiresAt: now.Add(ttl)}
 	if err := h.Meta.CreateSiteLink(ctx, link, linkTokenHash(token)); err != nil {
 		if errors.Is(err, domain.ErrInvalid) {
 			return domain.SiteLink{}, "", errGrantOnPublic
@@ -89,11 +88,10 @@ func (h *Host) CreateLink(ctx context.Context, actor domain.Principal, id domain
 }
 
 func (h *Host) RevokeLink(ctx context.Context, actor domain.Principal, id domain.SiteID, link domain.LinkID) error {
-	s, err := h.ownedSite(ctx, actor, id)
-	if err != nil {
+	if _, err := h.grantSite(ctx, actor, id); err != nil {
 		return err
 	}
-	return h.Meta.RevokeSiteLink(ctx, s.ID, link)
+	return h.Meta.RevokeSiteLink(ctx, id, link)
 }
 
 // LinkByToken returns ErrNotFound for an unknown, expired, or revoked token, and

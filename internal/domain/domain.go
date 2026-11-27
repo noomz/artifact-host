@@ -18,6 +18,8 @@ const (
 	VisPublic Visibility = "public"
 	VisOwner  Visibility = "owner"
 	VisTeam   Visibility = "team"
+	// VisInherit is a project or folder that adds no restriction of its own.
+	VisInherit Visibility = "inherit"
 )
 
 type Site struct {

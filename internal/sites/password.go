@@ -96,43 +96,46 @@ func verifyPassword(ctx context.Context, encoded, password string) (bool, error)
 	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }
 
-// ownedSite loads a site for a grant change. Only the owner may change grants:
-// not an admin, and not a team member.
-func (h *Host) ownedSite(ctx context.Context, actor domain.Principal, id domain.SiteID) (domain.Site, error) {
-	s, err := h.Meta.Site(ctx, id)
+// grantSite loads a site and its chain for a grant change through the API,
+// or ErrForbidden unless the actor owns the site's project (V7). Admin and
+// sharing-team members get ErrForbidden; admin clears and revokes through
+// /admin only (private-sharing V4).
+func (h *Host) grantSite(ctx context.Context, actor domain.Principal, id domain.SiteID) ([]domain.Node, error) {
+	chain, err := h.artifact(ctx, id)
 	if err != nil {
-		return domain.Site{}, err
+		return nil, err
 	}
-	if actor.User == "" || actor.User != s.Owner {
-		return domain.Site{}, domain.ErrForbidden
+	if !domain.CanGrant(actor, chain) {
+		return nil, domain.ErrForbidden
 	}
-	return s, nil
+	return chain, nil
 }
 
 func (h *Host) SetPassword(ctx context.Context, actor domain.Principal, id domain.SiteID, password string) error {
-	s, err := h.ownedSite(ctx, actor, id)
+	chain, err := h.grantSite(ctx, actor, id)
 	if err != nil {
 		return err
 	}
 	if len(password) < PasswordMinBytes || len(password) > PasswordMaxBytes {
 		return errBadPasswordLength
 	}
-	if s.Visibility == domain.VisPublic {
+	// SetSitePassword checks again in its transaction. Checking here refuses
+	// before the slow hash.
+	if domain.EffectivePublic(chain) {
 		return errGrantOnPublic
 	}
 	hash, err := hashPassword(ctx, password)
 	if err != nil {
 		return err
 	}
-	return h.Meta.SetSitePassword(ctx, domain.SitePassword{ID: domain.PasswordID(NewID()), Site: s.ID, Hash: hash})
+	return h.Meta.SetSitePassword(ctx, domain.SitePassword{ID: domain.PasswordID(NewID()), Site: id, Hash: hash})
 }
 
 func (h *Host) ClearPassword(ctx context.Context, actor domain.Principal, id domain.SiteID) error {
-	s, err := h.ownedSite(ctx, actor, id)
-	if err != nil {
+	if _, err := h.grantSite(ctx, actor, id); err != nil {
 		return err
 	}
-	return h.Meta.ClearSitePassword(ctx, s.ID)
+	return h.Meta.ClearSitePassword(ctx, id)
 }
 
 // VerifyPassword returns ErrUnauthorized for a wrong password and for a site with

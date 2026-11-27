@@ -128,12 +128,20 @@ func (s *Server) hostSite(r *http.Request) (domain.Site, error) {
 	return s.Host.Meta.Site(r.Context(), domain.SiteID(label))
 }
 
-// contentSite is the host's site if it has an active grant. The grant routes
-// under /__ah/ use it, so a public site has none of them.
+// contentSite is the host's site if it has an active grant and is not
+// effectively public. The grant routes under /__ah/ use it, so a public site
+// has none of them.
 func (s *Server) contentSite(r *http.Request) (domain.Site, error) {
 	site, err := s.hostSite(r)
 	if err != nil {
 		return domain.Site{}, err
+	}
+	chain, err := s.Host.Meta.Chain(r.Context(), domain.NodeID(site.ID))
+	if err != nil {
+		return domain.Site{}, err
+	}
+	if domain.EffectivePublic(chain) {
+		return domain.Site{}, domain.ErrNotFound
 	}
 	return site, s.requireActiveGrant(r, site)
 }
@@ -161,15 +169,21 @@ func (s *Server) serveContent(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	if site.Visibility == domain.VisPublic {
+	chain, err := s.Host.Meta.Chain(r.Context(), domain.NodeID(site.ID))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if domain.EffectivePublic(chain) {
 		// Anyone may read it, so a search engine may index it. Visibility is
-		// read every request, so no cache may keep it after it turns private.
+		// read every request, so no cache may keep it after it or a folder
+		// above it turns private.
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Del("X-Robots-Tag")
 	} else if err := s.requireActiveGrant(r, site); err != nil {
 		writeErr(w, err)
 		return
-	} else if allowed, err := s.contentAllowed(r, site); err != nil {
+	} else if allowed, err := s.contentAllowed(r, site.ID, chain); err != nil {
 		writeErr(w, err)
 		return
 	} else if !allowed {
@@ -190,23 +204,37 @@ func (s *Server) serveContent(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(w, body)
 }
 
-// contentAllowed checks the database on every request, so revocation, expiry,
-// password change, and site delete apply to the next request.
-func (s *Server) contentAllowed(r *http.Request, site domain.Site) (bool, error) {
+// contentAllowed reports whether the request may read the site at the head
+// of chain, through a bearer token or a grant session. It checks the database
+// on every request, so revocation, expiry, password change, and site delete
+// apply to the next request.
+func (s *Server) contentAllowed(r *http.Request, site domain.SiteID, chain []domain.Node) (bool, error) {
 	actor, err := s.optionalPrincipal(r)
-	if err != nil && !errors.Is(err, domain.ErrUnauthorized) {
+	if errors.Is(err, domain.ErrUnauthorized) {
+		actor = nil
+	} else if err != nil {
 		return false, err
 	}
-	if err == nil && actor != nil && domain.CanRead(actor, site) {
-		return true, nil
+	grant, err := s.grantState(r, site)
+	if err != nil {
+		return false, err
 	}
+	return domain.Access(actor, chain, grant), nil
+}
+
+// grantState reports whether the request carries a live grant session for
+// site.
+func (s *Server) grantState(r *http.Request, site domain.SiteID) (domain.GrantState, error) {
 	c, err := r.Cookie(hostCookieName(r, cookieGrant))
 	if err != nil || c.Value == "" {
-		return false, nil
+		return domain.NoGrant, nil
 	}
-	_, err = s.Host.Meta.GrantSession(r.Context(), site.ID, TokenHash(c.Value), time.Now())
+	_, err = s.Host.Meta.GrantSession(r.Context(), site, TokenHash(c.Value), time.Now())
 	if errors.Is(err, domain.ErrNotFound) {
-		return false, nil
+		return domain.NoGrant, nil
 	}
-	return err == nil, err
+	if err != nil {
+		return domain.NoGrant, err
+	}
+	return domain.WithGrant, nil
 }
