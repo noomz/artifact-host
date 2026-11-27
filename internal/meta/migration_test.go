@@ -197,18 +197,20 @@ func openWith(t *testing.T, path string, steps []migration) error {
 
 func TestInterruptedStepResumes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "interrupted.db")
-	// Step 3 fails on a rerun, so a clean resume proves it ran once.
-	once := migration{3, "once", func(tx *sql.Tx) error {
+	// Synthetic steps go after the real ones, whatever ids those reach.
+	next := migrations[len(migrations)-1].id + 1
+	// The first fails on a rerun, so a clean resume proves it ran once.
+	once := migration{next, "once", func(tx *sql.Tx) error {
 		_, err := tx.Exec(`CREATE TABLE once (n INTEGER); INSERT INTO once VALUES (1)`)
 		return err
 	}}
-	failing := migration{4, "fourth", func(tx *sql.Tx) error {
+	failing := migration{next + 1, "fourth", func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`CREATE TABLE half (n INTEGER)`); err != nil {
 			return err
 		}
 		return errors.New("disk on fire")
 	}}
-	fixed := migration{4, "fourth", func(tx *sql.Tx) error {
+	fixed := migration{next + 1, "fourth", func(tx *sql.Tx) error {
 		_, err := tx.Exec(`CREATE TABLE half (n INTEGER)`)
 		return err
 	}}
@@ -216,7 +218,7 @@ func TestInterruptedStepResumes(t *testing.T) {
 	if err := openWith(t, path, steps); err == nil || !strings.Contains(err.Error(), "disk on fire") {
 		t.Fatalf("first open: %v", err)
 	}
-	if got, want := appliedIDs(t, path), append(allIDs(), 3); !reflect.DeepEqual(got, want) {
+	if got, want := appliedIDs(t, path), append(allIDs(), next); !reflect.DeepEqual(got, want) {
 		t.Fatalf("after failure applied %v, want %v", got, want)
 	}
 	if n := queryInts(t, path, `SELECT count(*) FROM sqlite_master WHERE name = 'half'`); n[0] != 0 {
@@ -226,11 +228,11 @@ func TestInterruptedStepResumes(t *testing.T) {
 	if err := openWith(t, path, steps); err != nil {
 		t.Fatalf("resume: %v", err)
 	}
-	if got, want := appliedIDs(t, path), append(allIDs(), 3, 4); !reflect.DeepEqual(got, want) {
+	if got, want := appliedIDs(t, path), append(allIDs(), next, next+1); !reflect.DeepEqual(got, want) {
 		t.Fatalf("after resume applied %v, want %v", got, want)
 	}
 	if n := queryInts(t, path, `SELECT count(*) FROM once`); n[0] != 1 {
-		t.Fatalf("step 3 ran %d times", n[0])
+		t.Fatalf("step %d ran %d times", next, n[0])
 	}
 }
 

@@ -18,6 +18,7 @@ type migration struct {
 var migrations = []migration{
 	{1, "base schema", baseSchema},
 	{2, "sites.name", addSiteName},
+	{3, "version lifecycle", versionLifecycle},
 }
 
 // migrate applies the steps the DB lacks. It refuses a DB that records a
@@ -147,6 +148,39 @@ CREATE TABLE IF NOT EXISTS grant_sessions (
 CREATE INDEX IF NOT EXISTS grant_sessions_password ON grant_sessions (password_id, site_id);
 CREATE INDEX IF NOT EXISTS grant_sessions_link ON grant_sessions (link_id, site_id);
 CREATE INDEX IF NOT EXISTS grant_sessions_site ON grant_sessions (site_id);
+`)
+	return err
+}
+
+// versionLifecycle gives versions a state, a per-site seq, a lease, and a byte
+// count (V12). Legacy rows become committed with seq in rowid order. Their
+// bytes stay NULL until the inventory backfill lists them in S3 (V15), which
+// also deletes legacy non-current rows whose prefix is empty: SQL cannot see
+// S3, so that part of V12 cannot happen here.
+func versionLifecycle(tx *sql.Tx) error {
+	_, err := tx.Exec(`
+ALTER TABLE versions ADD COLUMN seq INTEGER;
+ALTER TABLE versions ADD COLUMN state TEXT NOT NULL DEFAULT 'committed'
+  CHECK (state IN ('uploading', 'committed', 'pruning', 'abandoned'));
+ALTER TABLE versions ADD COLUMN lease_until INTEGER;
+ALTER TABLE versions ADD COLUMN bytes INTEGER;
+ALTER TABLE versions ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE versions ADD COLUMN state_at INTEGER NOT NULL DEFAULT 0;
+UPDATE versions SET seq = (SELECT count(*) FROM versions v WHERE v.site_id = versions.site_id AND v.rowid <= versions.rowid);
+CREATE UNIQUE INDEX versions_site_seq ON versions (site_id, seq);
+CREATE INDEX versions_state ON versions (state);
+CREATE TABLE version_seq (
+  site_id TEXT PRIMARY KEY REFERENCES sites(id) ON DELETE CASCADE,
+  last INTEGER NOT NULL
+);
+INSERT INTO version_seq (site_id, last) SELECT site_id, max(seq) FROM versions GROUP BY site_id;
+CREATE TABLE version_files (
+  version_id TEXT NOT NULL REFERENCES versions(id) ON DELETE CASCADE,
+  path TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  content_type TEXT NOT NULL,
+  PRIMARY KEY (version_id, path)
+);
 `)
 	return err
 }
