@@ -478,6 +478,26 @@ func (m *DB) BeginDelete(ctx context.Context, id domain.NodeID, recursive bool) 
 	return nodes, tx.Commit()
 }
 
+// DeletingRoots returns each node marked deleting whose parent is not, so
+// the reconciler can finish each delete that stopped partway from its top.
+func (m *DB) DeletingRoots(ctx context.Context) ([]domain.NodeID, error) {
+	rows, err := m.sql.QueryContext(ctx, `SELECT n.id FROM nodes n LEFT JOIN nodes p ON p.id = n.parent_id
+WHERE n.state = 'deleting' AND (p.id IS NULL OR p.state <> 'deleting') ORDER BY n.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.NodeID
+	for rows.Next() {
+		var id domain.NodeID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // DeleteContainers removes the projects and folders of a subtree marked by
 // BeginDelete. Its artifacts must be gone first: deleting a site row deletes
 // its node.

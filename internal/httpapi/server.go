@@ -61,6 +61,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/sites", s.publish)
 	mux.HandleFunc("GET /v1/sites", s.listSites)
 	mux.HandleFunc("PATCH /v1/sites/{id}", s.patchSite)
+	mux.HandleFunc("DELETE /v1/sites/{id}", s.deleteSite)
 	mux.HandleFunc("POST /v1/projects", s.createProject)
 	mux.HandleFunc("GET /v1/projects", s.listProjects)
 	mux.HandleFunc("PATCH /v1/projects/{id}", s.patchProject)

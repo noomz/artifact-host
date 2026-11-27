@@ -176,6 +176,19 @@ func (s *Server) deleteFolder(w http.ResponseWriter, r *http.Request) {
 	s.deleteNode(w, r, domain.KindFolder)
 }
 
+func (s *Server) deleteSite(w http.ResponseWriter, r *http.Request) {
+	actor, err := s.principal(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if err := s.Host.DeleteArtifact(r.Context(), actor, domain.SiteID(r.PathValue("id"))); err != nil {
+		writeErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Server) deleteNode(w http.ResponseWriter, r *http.Request, kind domain.NodeKind) {
 	actor, err := s.principal(r)
 	if err != nil {

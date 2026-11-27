@@ -210,3 +210,17 @@ func TestSitesListFollowsProjects(t *testing.T) {
 	ada.want(http.StatusNotFound, "PATCH", "/v1/sites/"+byAda, `{"visibility":"public"}`, nil)
 	wantIDs(t, "bob", "", listIDs(t, bob, ""), byAda)
 }
+
+// V22: DELETE /v1/sites/{id} answers 404 to who cannot find the site and 403
+// to who finds but may not write it.
+func TestDeleteSiteHTTP(t *testing.T) {
+	_, c := teamClients(t)
+	ada := c["ada"]
+	site := decode[map[string]string](t, ada.want(http.StatusCreated, "POST", "/v1/sites", page(t), map[string]string{"Visibility": "team", "Team-Id": "s"}))["id"]
+	c["dan"].want(http.StatusNotFound, "DELETE", "/v1/sites/"+site, nil, nil)
+	c["carol"].want(http.StatusForbidden, "DELETE", "/v1/sites/"+site, nil, nil)
+	apiClient{t, ada.base, ""}.want(http.StatusUnauthorized, "DELETE", "/v1/sites/"+site, nil, nil)
+	ada.want(http.StatusNoContent, "DELETE", "/v1/sites/"+site, nil, nil)
+	ada.want(http.StatusNotFound, "GET", "/s/"+site+"/", nil, nil)
+	ada.want(http.StatusNotFound, "DELETE", "/v1/sites/"+site, nil, nil)
+}

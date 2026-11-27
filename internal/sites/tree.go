@@ -217,6 +217,22 @@ func (h *Host) DeleteNode(ctx context.Context, actor domain.Principal, id domain
 	if err != nil {
 		return err
 	}
+	return h.finishDelete(ctx, id, nodes)
+}
+
+// DeleteArtifact deletes one site (V22): files first, then rows.
+func (h *Host) DeleteArtifact(ctx context.Context, actor domain.Principal, id domain.SiteID) error {
+	if _, err := h.node(ctx, actor, domain.NodeID(id), domain.KindArtifact, toWrite); err != nil {
+		return err
+	}
+	return h.DeleteSite(ctx, id)
+}
+
+// finishDelete removes the subtree nodes of root, already marked deleting:
+// each artifact's files and rows, then the projects and folders. It checks no
+// ACL, and each step is idempotent, so the reconciler repeats it for a delete
+// that stopped partway.
+func (h *Host) finishDelete(ctx context.Context, root domain.NodeID, nodes []domain.Node) error {
 	for _, n := range nodes {
 		if n.Kind == domain.KindArtifact {
 			if err := h.DeleteSite(ctx, domain.SiteID(n.ID)); err != nil {
@@ -224,7 +240,7 @@ func (h *Host) DeleteNode(ctx context.Context, actor domain.Principal, id domain
 			}
 		}
 	}
-	return h.Meta.DeleteContainers(ctx, id)
+	return h.Meta.DeleteContainers(ctx, root)
 }
 
 // placement is where a publish puts its artifact. An empty parent keeps an

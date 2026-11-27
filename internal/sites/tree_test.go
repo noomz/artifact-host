@@ -417,3 +417,113 @@ func TestAdminDeleteUserKeepsNonEmptyDefault(t *testing.T) {
 		t.Fatalf("delete user with another project: %v", err)
 	}
 }
+
+// V13: a delete that stopped partway is finished by the reconciler, from
+// the top of each subtree left deleting, and nothing live is touched.
+func TestReconcileFinishesDeletes(t *testing.T) {
+	h, spy, ada, _ := treeSetup(t)
+	ctx := context.Background()
+	work := mustProject(t, h, ada, "Work")
+	docs := mustFolder(t, h, ada, work.ID, "", "Docs")
+	inFolder, err := h.Publish(ctx, ada, PublishIn{Folder: docs.ID, Files: html()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	alone, err := h.Publish(ctx, ada, PublishIn{Files: html()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, err := h.Publish(ctx, ada, PublishIn{Files: html()})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	spy.failDelete = true
+	if err := h.DeleteNode(ctx, ada, work.ID, domain.KindProject, true); err == nil {
+		t.Fatal("project delete succeeded with S3 down")
+	}
+	if err := h.DeleteArtifact(ctx, ada, alone.Site); err == nil {
+		t.Fatal("artifact delete succeeded with S3 down")
+	}
+	if err := h.Reconcile(ctx); err == nil {
+		t.Fatal("reconcile reported no error with S3 down")
+	}
+	spy.failDelete = false
+	if err := h.Reconcile(ctx); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	for _, id := range []domain.NodeID{work.ID, docs.ID, domain.NodeID(inFolder.Site), domain.NodeID(alone.Site)} {
+		if _, err := h.Meta.Node(ctx, id); !errors.Is(err, domain.ErrNotFound) {
+			t.Fatalf("node %s after reconcile: %v", id, err)
+		}
+	}
+	for _, s := range []PublishOut{inFolder, alone} {
+		if _, err := h.Meta.Site(ctx, s.Site); !errors.Is(err, domain.ErrNotFound) {
+			t.Fatalf("site %s after reconcile: %v", s.Site, err)
+		}
+		if _, _, err := h.Blob.Get(ctx, objectKey(s.Site, s.Version, "index.html")); !errors.Is(err, blob.ErrNotFound) {
+			t.Fatalf("object of %s after reconcile: %v", s.Site, err)
+		}
+	}
+	if n, err := h.Meta.Node(ctx, domain.NodeID(kept.Site)); err != nil || n.State != domain.StateLive {
+		t.Fatalf("live sibling after reconcile: %+v %v", n, err)
+	}
+	if _, _, err := h.Blob.Get(ctx, objectKey(kept.Site, kept.Version, "index.html")); err != nil {
+		t.Fatalf("live sibling's files: %v", err)
+	}
+}
+
+// V22, V7: one artifact is deleted by its project's owner, any member of
+// the owning team, or admin. Others cannot find it or may not write it.
+func TestDeleteArtifactRights(t *testing.T) {
+	h, _, ada, bob := treeSetup(t)
+	ctx := context.Background()
+	for _, u := range []domain.UserID{"carol"} {
+		if err := h.Meta.CreateUser(ctx, u, string(u), []byte(u)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.Meta.CreateTeam(ctx, "t", "t"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Meta.CreateTeam(ctx, "s", "s"); err != nil {
+		t.Fatal(err)
+	}
+	ada.Teams = []domain.TeamID{"t"}
+	bob.Teams = []domain.TeamID{"t"}
+	carol := domain.Principal{User: "carol", Teams: []domain.TeamID{"s"}}
+	ops, err := h.CreateProject(ctx, ada, "Ops", "t", Sharing{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publish := func() domain.SiteID {
+		out, err := h.Publish(ctx, ada, PublishIn{Project: ops.ID, Visibility: domain.VisTeam, Team: "s", Files: html()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.Site
+	}
+	site := publish()
+	stranger := domain.Principal{User: "user2"}
+	if err := h.DeleteArtifact(ctx, stranger, site); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("stranger: %v", err)
+	}
+	if err := h.DeleteArtifact(ctx, carol, site); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("sharing-team member: %v", err)
+	}
+	if err := h.DeleteArtifact(ctx, ada, "missing"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("missing site: %v", err)
+	}
+	for _, who := range []domain.Principal{bob, {Admin: true}} {
+		if err := h.DeleteArtifact(ctx, who, site); err != nil {
+			t.Fatalf("%+v: %v", who, err)
+		}
+		if _, err := h.Meta.Site(ctx, site); !errors.Is(err, domain.ErrNotFound) {
+			t.Fatalf("site after delete by %+v: %v", who, err)
+		}
+		site = publish()
+	}
+	if err := h.DeleteArtifact(ctx, ada, domain.SiteID(ops.ID)); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("project id as a site: %v", err)
+	}
+}

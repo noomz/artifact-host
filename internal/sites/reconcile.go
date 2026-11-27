@@ -13,9 +13,9 @@ import (
 // delete, so a put that lands late is caught by the second (V13).
 const abandonedGrace = time.Hour
 
-// Reconcile finishes or undoes version work that a crash or a failed S3 call
-// left behind (V13). Each step is idempotent, and one failure does not stop
-// the others. Deleting nodes marked deleting waits for the nodes table (T2).
+// Reconcile finishes or undoes version and delete work that a crash or a
+// failed S3 call left behind (V13). Each step is idempotent, and one failure
+// does not stop the others.
 func (h *Host) Reconcile(ctx context.Context) error {
 	now := h.now()
 	var errs []error
@@ -52,6 +52,18 @@ func (h *Host) Reconcile(ctx context.Context) error {
 		for _, site := range over {
 			errs = append(errs, h.underLock(site, func() error { return h.prune(ctx, site) }))
 		}
+	}
+	roots, err := h.Meta.DeletingRoots(ctx)
+	errs = append(errs, err)
+	for _, root := range roots {
+		nodes, err := h.Meta.Subtree(ctx, root)
+		if errors.Is(err, domain.ErrNotFound) {
+			continue
+		}
+		if err == nil {
+			err = h.finishDelete(ctx, root, nodes)
+		}
+		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
 }
