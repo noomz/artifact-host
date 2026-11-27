@@ -20,6 +20,7 @@ var migrations = []migration{
 	{2, "sites.name", addSiteName},
 	{3, "version lifecycle", versionLifecycle},
 	{10, "nodes tree and Default projects", addNodes},
+	{11, "flag the Default project", flagDefaultProject},
 }
 
 // migrate applies the steps the DB lacks. It refuses a DB that records a
@@ -195,5 +196,20 @@ func addSiteName(tx *sql.Tx) error {
 		return nil
 	}
 	_, err := tx.Exec(`ALTER TABLE sites ADD COLUMN name TEXT NOT NULL DEFAULT ''`)
+	return err
+}
+
+// flagDefaultProject replaces finding a user's Default project by name with
+// a flag, so the project cannot be renamed away. The name stays reserved in
+// code.
+func flagDefaultProject(tx *sql.Tx) error {
+	_, err := tx.Exec(`
+ALTER TABLE nodes ADD COLUMN is_default INTEGER NOT NULL DEFAULT 0
+  CHECK (is_default IN (0, 1) AND (is_default = 0 OR (kind = 'project' AND owner_user_id IS NOT NULL)));
+UPDATE nodes SET is_default = 1
+  WHERE kind = 'project' AND owner_user_id IS NOT NULL AND name = 'Default' AND state = 'live';
+DROP INDEX nodes_default_project;
+CREATE UNIQUE INDEX nodes_default_project ON nodes (owner_user_id) WHERE is_default = 1;
+`)
 	return err
 }

@@ -255,3 +255,52 @@ func TestNewerDBRefusesToOpen(t *testing.T) {
 		t.Fatal("ran a step before refusing")
 	}
 }
+
+func TestMigrationFlagsDefaultProject(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "step10.db")
+	var upto []migration
+	for _, s := range migrations {
+		if s.id <= 10 {
+			upto = append(upto, s)
+		}
+	}
+	if err := openWith(t, path, upto); err != nil {
+		t.Fatal(err)
+	}
+	execRaw(t, path, `INSERT INTO users VALUES ('u','Ada',x'01');
+ INSERT INTO nodes (id, kind, project_id, name, owner_user_id, visibility) VALUES ('d','project','d','Default','u','inherit'), ('w','project','w','Work','u','inherit');`)
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if got := queryInts(t, path, `SELECT is_default FROM nodes WHERE id = 'd' UNION ALL SELECT is_default FROM nodes WHERE id = 'w'`); !reflect.DeepEqual(got, []int{1, 0}) {
+		t.Fatalf("is_default for Default, Work = %v", got)
+	}
+	ctx := context.Background()
+	if id, err := defaultProject(ctx, db.sql, "u"); err != nil || id != "d" {
+		t.Fatalf("defaultProject = %q %v", id, err)
+	}
+	if err := db.RenameNode(ctx, "d", "Mine"); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("rename default: %v", err)
+	}
+	if err := db.RenameNode(ctx, "w", "Default"); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("rename to Default: %v", err)
+	}
+	if _, err := db.BeginDelete(ctx, "d", true); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("delete default: %v", err)
+	}
+	if _, err := db.sql.Exec(`UPDATE nodes SET is_default = 1 WHERE id = 'w'`); err == nil {
+		t.Fatal("a second default project for one user was accepted")
+	}
+	if err := db.CreateTeam(ctx, "t", "Ops"); err != nil {
+		t.Fatal(err)
+	}
+	team, err := db.CreateProject(ctx, domain.TeamOwner("t"), "Shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.sql.Exec(`UPDATE nodes SET is_default = 1 WHERE id = ?`, team.ID); err == nil {
+		t.Fatal("a team default project was accepted")
+	}
+}

@@ -27,7 +27,7 @@ var adminErrText = map[string]string{
 	"rate":          "Too many sign-in attempts. Wait and try again.",
 	"name":          "A name is required.",
 	"user_required": "Pick a user.",
-	"owns_sites":    "That user still owns sites or projects. Delete its projects first: DELETE /v1/projects/{id}?recursive=true with the admin token.",
+	"owns_sites":    "That user still owns sites or projects, or a default project with content. The empty default project goes with the user. Delete the other projects first: DELETE /v1/projects/{id}?recursive=true with the admin token.",
 	"team_sites":    "That team still owns projects or is used by sites.",
 }
 

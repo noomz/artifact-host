@@ -214,15 +214,15 @@ func TestFolderDepth(t *testing.T) {
 	}
 	ctx := context.Background()
 	if _, err := h.CreateFolder(ctx, ada, work.ID, parent, "too deep"); !errors.Is(err, domain.ErrInvalid) {
-		t.Fatalf("folder 9 deep: %v", err)
+		t.Fatalf("folder 6 deep: %v", err)
 	}
-	// A two-level folder fits at depth 6 and 7, not at 7 and 8.
+	// A two-level folder fits under chain[2] (folders 4 and 5), not under chain[3] (5 and 6).
 	top := mustFolder(t, h, ada, work.ID, "", "top")
 	mustFolder(t, h, ada, work.ID, top.ID, "child")
-	if err := h.Move(context.Background(), ada, top.ID, domain.KindFolder, chain[6].ID); !errors.Is(err, domain.ErrInvalid) {
+	if err := h.Move(context.Background(), ada, top.ID, domain.KindFolder, chain[domain.MaxFolderDepth-2].ID); !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("subtree past max depth: %v", err)
 	}
-	if err := h.Move(context.Background(), ada, top.ID, domain.KindFolder, chain[5].ID); err != nil {
+	if err := h.Move(context.Background(), ada, top.ID, domain.KindFolder, chain[domain.MaxFolderDepth-3].ID); err != nil {
 		t.Fatalf("subtree at max depth: %v", err)
 	}
 }
@@ -271,7 +271,30 @@ func TestOneLiveDefaultProject(t *testing.T) {
 		t.Fatalf("rename to Default: %v", err)
 	}
 	// Each user has their own Default.
-	mustProject(t, h, bob, "Default")
+	if _, err := h.Publish(ctx, bob, PublishIn{Files: html()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDefaultProjectIsPermanent(t *testing.T) {
+	h, _, ada, _ := treeSetup(t)
+	ctx := context.Background()
+	out, err := h.Publish(ctx, ada, PublishIn{Files: html()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	def := parentOf(t, h, out.Site)
+	if err := h.RenameNode(ctx, ada, def.ID, domain.KindProject, "Mine"); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("rename default: %v", err)
+	}
+	for _, recursive := range []bool{false, true} {
+		if err := h.DeleteNode(ctx, ada, def.ID, domain.KindProject, recursive); !errors.Is(err, domain.ErrConflict) {
+			t.Fatalf("delete default recursive=%v: %v", recursive, err)
+		}
+	}
+	if n, err := h.Meta.Node(ctx, def.ID); err != nil || n.Name != "Default" || n.State != domain.StateLive {
+		t.Fatalf("default after refused changes: %+v %v", n, err)
+	}
 }
 
 func TestDeleteTree(t *testing.T) {
@@ -355,14 +378,42 @@ func TestAdminDeleteSiteLeavesProject(t *testing.T) {
 	if _, err := h.Meta.Node(ctx, domain.NodeID(out.Site)); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("artifact node after site delete: %v", err)
 	}
-	// V8: an empty project still blocks deleting its owner.
+	// V8: an empty project other than the default still blocks deleting its owner.
+	extra := mustProject(t, h, ada, "Extra")
 	if err := h.Meta.DeleteUser(ctx, ada.User); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("delete user owning an empty project: %v", err)
 	}
-	if err := h.DeleteNode(ctx, domain.Principal{Admin: true}, def.ID, domain.KindProject, false); err != nil {
+	if err := h.DeleteNode(ctx, ada, extra.ID, domain.KindProject, false); err != nil {
 		t.Fatal(err)
 	}
+	// The empty default project goes with its user.
 	if err := h.Meta.DeleteUser(ctx, ada.User); err != nil {
-		t.Fatalf("delete user with no projects: %v", err)
+		t.Fatalf("delete user with an empty default project: %v", err)
+	}
+	if _, err := h.Meta.Node(ctx, def.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("default project after user delete: %v", err)
+	}
+}
+
+func TestAdminDeleteUserKeepsNonEmptyDefault(t *testing.T) {
+	h, _, ada, bob := treeSetup(t)
+	ctx := context.Background()
+	out, err := h.Publish(ctx, ada, PublishIn{Files: html()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Meta.DeleteUser(ctx, ada.User); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("delete user with a non-empty default: %v", err)
+	}
+	if _, err := h.Meta.Node(ctx, parentOf(t, h, out.Site).ID); err != nil {
+		t.Fatalf("default project after refused delete: %v", err)
+	}
+	// An empty default does not excuse another project.
+	if _, err := h.Publish(ctx, bob, PublishIn{Files: html()}); err != nil {
+		t.Fatal(err)
+	}
+	mustProject(t, h, bob, "Work")
+	if err := h.Meta.DeleteUser(ctx, bob.User); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("delete user with another project: %v", err)
 	}
 }

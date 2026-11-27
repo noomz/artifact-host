@@ -152,17 +152,27 @@ func (m *DB) SetUserTokenHash(ctx context.Context, id domain.UserID, tokenHash [
 	return nil
 }
 
-// DeleteUser returns ErrConflict while the user owns any project, empty
-// ones included, or created any site.
+// DeleteUser removes the user's default project when it is empty. It returns
+// ErrConflict while the user owns any other project, empty ones included, a
+// default project with content, or created any site.
 func (m *DB) DeleteUser(ctx context.Context, id domain.UserID) error {
+	tx, err := m.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM nodes WHERE owner_user_id = ? AND is_default = 1
+AND NOT EXISTS (SELECT 1 FROM nodes c WHERE c.parent_id = nodes.id)`, id); err != nil {
+		return err
+	}
 	var n int
-	if err := m.sql.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM sites WHERE owner_id = ?) + (SELECT COUNT(*) FROM nodes WHERE owner_user_id = ?)`, id, id).Scan(&n); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM sites WHERE owner_id = ?) + (SELECT COUNT(*) FROM nodes WHERE owner_user_id = ?)`, id, id).Scan(&n); err != nil {
 		return err
 	}
 	if n > 0 {
 		return domain.ErrConflict
 	}
-	res, err := m.sql.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id)
+	res, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id)
 	if err != nil {
 		return err
 	}
@@ -173,7 +183,7 @@ func (m *DB) DeleteUser(ctx context.Context, id domain.UserID) error {
 	if affected == 0 {
 		return domain.ErrNotFound
 	}
-	return nil
+	return tx.Commit()
 }
 
 func (m *DB) ListTeams(ctx context.Context) ([]domain.Team, error) {

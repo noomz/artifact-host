@@ -72,9 +72,11 @@ END;
 	if err := owners.Err(); err != nil {
 		return err
 	}
-	ctx := context.Background()
 	for _, owner := range ids {
-		if _, err := insertProject(ctx, tx, domain.UserOwner(owner), domain.DefaultProject); err != nil {
+		// Step 11 adds is_default, so this step cannot use insertProject.
+		id := newNodeID()
+		if _, err := tx.Exec(`INSERT INTO nodes (id, kind, project_id, name, owner_user_id, visibility)
+VALUES (?, 'project', ?, ?, ?, 'inherit')`, id, id, domain.DefaultProject, owner); err != nil {
 			return err
 		}
 	}
@@ -198,17 +200,20 @@ func (m *DB) ProjectTrees(ctx context.Context, user domain.UserID) ([]domain.Nod
 WHERE ? = '' OR p.owner_user_id = ?`+byKindName, user, user)
 }
 
-func insertProject(ctx context.Context, q queryer, owner domain.ProjectOwner, name string) (domain.NodeID, error) {
+func insertProject(ctx context.Context, q queryer, owner domain.ProjectOwner, name string, isDefault bool) (domain.NodeID, error) {
+	if name == domain.DefaultProject && owner.User() != "" && !isDefault {
+		return "", domain.ErrConflict
+	}
 	id := newNodeID()
-	_, err := q.ExecContext(ctx, `INSERT INTO nodes (id, kind, project_id, name, owner_user_id, owner_team_id, visibility)
-VALUES (?, 'project', ?, ?, ?, ?, 'inherit')`, id, id, name, nullIfEmpty(string(owner.User())), nullIfEmpty(string(owner.Team())))
+	_, err := q.ExecContext(ctx, `INSERT INTO nodes (id, kind, project_id, name, owner_user_id, owner_team_id, visibility, is_default)
+VALUES (?, 'project', ?, ?, ?, ?, 'inherit', ?)`, id, id, name, nullIfEmpty(string(owner.User())), nullIfEmpty(string(owner.Team())), isDefault)
 	return id, uniqueConflict(err)
 }
 
-// CreateProject returns ErrConflict when the owner already has a live
-// project named Default and name is Default.
+// CreateProject returns ErrConflict when a user creates a project named
+// Default, which is reserved for the flagged default project.
 func (m *DB) CreateProject(ctx context.Context, owner domain.ProjectOwner, name string) (domain.Node, error) {
-	id, err := insertProject(ctx, m.sql, owner, name)
+	id, err := insertProject(ctx, m.sql, owner, name, false)
 	if err != nil {
 		return domain.Node{}, err
 	}
@@ -259,9 +264,11 @@ func folders(nodes []domain.Node) int {
 	return n
 }
 
-// RenameNode renames a live project or folder.
+// RenameNode renames a live project or folder. It returns ErrConflict for a
+// default project and for a user project renamed to Default.
 func (m *DB) RenameNode(ctx context.Context, id domain.NodeID, name string) error {
-	res, err := m.sql.ExecContext(ctx, `UPDATE nodes SET name = ? WHERE id = ? AND kind <> 'artifact' AND state = 'live'`, name, id)
+	res, err := m.sql.ExecContext(ctx, `UPDATE nodes SET name = ? WHERE id = ? AND kind <> 'artifact' AND state = 'live' AND is_default = 0
+  AND NOT (? = ? AND owner_user_id IS NOT NULL)`, name, id, name, domain.DefaultProject)
 	if err != nil {
 		return uniqueConflict(err)
 	}
@@ -374,10 +381,10 @@ func (m *DB) InsertArtifact(ctx context.Context, s domain.Site, parent domain.No
 
 func defaultProject(ctx context.Context, q queryer, owner domain.UserID) (domain.NodeID, error) {
 	var id domain.NodeID
-	err := q.QueryRowContext(ctx, `SELECT id FROM nodes WHERE kind = 'project' AND owner_user_id = ? AND name = ? AND state = 'live'`,
-		owner, domain.DefaultProject).Scan(&id)
+	err := q.QueryRowContext(ctx, `SELECT id FROM nodes WHERE owner_user_id = ? AND is_default = 1`,
+		owner).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return insertProject(ctx, q, domain.UserOwner(owner), domain.DefaultProject)
+		return insertProject(ctx, q, domain.UserOwner(owner), domain.DefaultProject, true)
 	}
 	return id, err
 }
@@ -404,8 +411,9 @@ func (m *DB) PlaceArtifact(ctx context.Context, site domain.SiteID, parent domai
 }
 
 // BeginDelete marks a node and its subtree deleting and returns the subtree.
-// A live node with children needs recursive, else ErrConflict. A node already
-// deleting is a delete that stopped partway, so it resumes.
+// A live node with children needs recursive, else ErrConflict. A default
+// project is ErrConflict, recursive or not. A node already deleting is a
+// delete that stopped partway, so it resumes.
 func (m *DB) BeginDelete(ctx context.Context, id domain.NodeID, recursive bool) ([]domain.Node, error) {
 	tx, err := m.sql.BeginTx(ctx, nil)
 	if err != nil {
@@ -415,6 +423,13 @@ func (m *DB) BeginDelete(ctx context.Context, id domain.NodeID, recursive bool) 
 	nodes, err := subtree(ctx, tx, id)
 	if err != nil {
 		return nil, err
+	}
+	var isDefault bool
+	if err := tx.QueryRowContext(ctx, `SELECT is_default FROM nodes WHERE id = ?`, id).Scan(&isDefault); err != nil {
+		return nil, err
+	}
+	if isDefault {
+		return nil, domain.ErrConflict
 	}
 	if nodes[0].State == domain.StateLive && !recursive && len(nodes) > 1 {
 		return nil, domain.ErrConflict
