@@ -122,6 +122,32 @@ func (s *S3) DeletePrefix(ctx context.Context, prefix string) error {
 	}
 }
 
+func (s *S3) List(ctx context.Context, prefix string) ([]Object, error) {
+	var out []Object
+	var token *string
+	for {
+		page, err := s.client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
+			Bucket:            aws.String(s.bucket),
+			Prefix:            aws.String(s.key(prefix)),
+			ContinuationToken: token,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, o := range page.Contents {
+			key := aws.ToString(o.Key)
+			if s.prefix != "" {
+				key = strings.TrimPrefix(key, s.prefix+"/")
+			}
+			out = append(out, Object{Key: key, Size: aws.ToInt64(o.Size)})
+		}
+		if !aws.ToBool(page.IsTruncated) {
+			return out, nil
+		}
+		token = page.NextContinuationToken
+	}
+}
+
 func (s *S3) Get(ctx context.Context, key string) (io.ReadCloser, string, error) {
 	out, err := s.client.GetObject(ctx, &s3.GetObjectInput{
 		Bucket: aws.String(s.bucket),

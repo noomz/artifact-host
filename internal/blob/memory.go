@@ -42,6 +42,18 @@ func (m *Memory) DeletePrefix(_ context.Context, prefix string) error {
 	return nil
 }
 
+func (m *Memory) List(_ context.Context, prefix string) ([]Object, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []Object
+	for k, o := range m.objs {
+		if strings.HasPrefix(k, prefix) {
+			out = append(out, Object{Key: k, Size: int64(len(o.body))})
+		}
+	}
+	return out, nil
+}
+
 func (m *Memory) Get(_ context.Context, key string) (io.ReadCloser, string, error) {
 	m.mu.RLock()
 	obj, ok := m.objs[key]
