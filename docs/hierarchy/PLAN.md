@@ -30,7 +30,7 @@ Shared writes: each PR appends one entry to the P0 migration list and owns its o
 
 - [ ] Depends: none
 - [ ] Files: `internal/meta/sqlite.go`, `internal/meta/migrate.go`, `internal/meta/migration_test.go`, `deploy/install-proxy-a.sh`
-- [ ] Change: `schema_migrations`; today's schema becomes step 1 (idempotent on existing DBs); each step in own transaction; install script runs `sqlite3 .backup` before restart
+- [ ] Change: `schema_migrations`; today's schema becomes step 1 (idempotent on existing DBs); each step in own transaction; install script builds, stops the container, copies `artifact-host.db*` to a timestamped backup dir, then starts
 - [ ] Result: existing prod DB copy opens, records step 1, no data change
 - [ ] Unit: fresh DB, pre-change fixture DB, and interrupted step (fail in step N, restart, resumes)
 - [ ] Live: run new binary on a copy of the prod DB; `sqlite3 .dump` of user tables identical before and after
