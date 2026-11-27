@@ -46,31 +46,26 @@ func moveVersion(ctx context.Context, q execer, id domain.VersionID, from, to do
 	return n == 1, err
 }
 
-// BeginVersion inserts an uploading version with the site's next seq, its
-// file inventory and byte count, and a lease until leaseUntil.
+// BeginVersion is AdmitVersion with no default quota: only a limit set for
+// the site's owner refuses it.
 func (m *DB) BeginVersion(ctx context.Context, site domain.SiteID, ver domain.VersionID, files []domain.VersionFile, leaseUntil, now time.Time) error {
-	tx, err := m.sql.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+	return m.AdmitVersion(ctx, site, ver, files, leaseUntil, now, nil)
+}
+
+// beginVersion inserts an uploading version with the site's next seq, its
+// file inventory and byte count, and a lease until leaseUntil.
+func beginVersion(ctx context.Context, tx *sql.Tx, site domain.SiteID, ver domain.VersionID, files []domain.VersionFile, leaseUntil, now time.Time) error {
 	var seq int64
 	if err := tx.QueryRowContext(ctx, `INSERT INTO version_seq (site_id, last) VALUES (?, 1)
 ON CONFLICT (site_id) DO UPDATE SET last = last + 1 RETURNING last`, site).Scan(&seq); err != nil {
 		return err
 	}
-	var bytes int64
-	for _, f := range files {
-		bytes += f.Size
-	}
+	bytes := sumSizes(files)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO versions (id, site_id, seq, state, lease_until, bytes, created_at, state_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, ver, site, seq, domain.VersionUploading, leaseUntil.Unix(), bytes, now.Unix(), now.Unix()); err != nil {
 		return err
 	}
-	if err := insertFiles(ctx, tx, ver, files); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return insertFiles(ctx, tx, ver, files)
 }
 
 func insertFiles(ctx context.Context, tx *sql.Tx, ver domain.VersionID, files []domain.VersionFile) error {
@@ -284,11 +279,7 @@ func (m *DB) RecordInventory(ctx context.Context, ver domain.VersionID, files []
 		return err
 	}
 	defer tx.Rollback()
-	var bytes int64
-	for _, f := range files {
-		bytes += f.Size
-	}
-	res, err := tx.ExecContext(ctx, `UPDATE versions SET bytes = ? WHERE id = ? AND bytes IS NULL`, bytes, ver)
+	res, err := tx.ExecContext(ctx, `UPDATE versions SET bytes = ? WHERE id = ? AND bytes IS NULL`, sumSizes(files), ver)
 	if err != nil {
 		return err
 	}
