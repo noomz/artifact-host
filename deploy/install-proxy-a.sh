@@ -52,7 +52,20 @@ if ! sudo test -f "$CONTENT_CERT"; then
 fi
 
 cp "$ROOT/.env" "$ROOT/src/deploy/.env"
-sudo docker compose -f "$ROOT/src/deploy/docker-compose.yml" --project-directory "$ROOT/src/deploy" up -d --build
+compose=(sudo docker compose -f "$ROOT/src/deploy/docker-compose.yml" --project-directory "$ROOT/src/deploy")
+# Build first: a failed build leaves the old container serving.
+"${compose[@]}" build
+# V16: the new binary migrates the DB on start, so copy it first. The image has
+# no sqlite3, so stop the only writer and copy the files, journal included.
+"${compose[@]}" stop
+DB="$ROOT/data/artifact-host.db"
+if sudo test -f "$DB"; then
+  backup="$ROOT/backups/$(date -u +%Y%m%dT%H%M%SZ)"
+  sudo mkdir -p "$backup"
+  sudo find "$ROOT/data" -maxdepth 1 -name 'artifact-host.db*' -exec cp -a {} "$backup/" \;
+  echo "backed up $DB to $backup"
+fi
+"${compose[@]}" up -d
 
 sudo cp "$ROOT/src/deploy/nginx-http.conf" /etc/nginx/sites-available/artifacts
 sudo ln -sfn /etc/nginx/sites-available/artifacts /etc/nginx/sites-enabled/artifacts

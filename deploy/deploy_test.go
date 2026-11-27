@@ -118,6 +118,32 @@ func TestContentConfForwardsHeadersTheAppReads(t *testing.T) {
 	}
 }
 
+// V16: the DB is copied after the old container stops and before the new one,
+// which migrates it, starts.
+func TestInstallBacksUpDBBeforeNewContainerStarts(t *testing.T) {
+	install := read(t, "install-proxy-a.sh")
+	steps := []string{
+		`"${compose[@]}" build`,
+		`"${compose[@]}" stop`,
+		`-name 'artifact-host.db*' -exec cp -a`,
+		`"${compose[@]}" up -d`,
+	}
+	last := -1
+	for _, s := range steps {
+		i := strings.Index(install, s)
+		if i < 0 {
+			t.Fatalf("install-proxy-a.sh missing %q", s)
+		}
+		if i < last {
+			t.Fatalf("install-proxy-a.sh runs %q out of order", s)
+		}
+		last = i
+	}
+	if n := strings.Count(install, "up -d"); n != 1 {
+		t.Fatalf("install-proxy-a.sh starts containers %d times, want once after the backup", n)
+	}
+}
+
 // I.deploy: compose, cert script, nginx, and install script name one domain.
 func TestContentDomainMatchesAcrossDeployFiles(t *testing.T) {
 	m := regexp.MustCompile(`(?m)^\s*ARTIFACT_HOST_CONTENT_DOMAIN:\s*(\S+)\s*$`).FindStringSubmatch(read(t, "docker-compose.yml"))
