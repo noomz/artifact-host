@@ -23,7 +23,7 @@ import (
 
 func Main(args []string) int {
 	if len(args) < 1 {
-		fmt.Fprintln(os.Stderr, "usage: ah serve|publish|list|rename|project|folder|move|password|link|access|user|team|admin")
+		fmt.Fprintln(os.Stderr, "usage: ah serve|publish|list|rename|project|folder|move|tag|password|link|access|user|team|admin")
 		return 2
 	}
 	switch args[0] {
@@ -41,6 +41,8 @@ func Main(args []string) int {
 		return cmdFolder(args[1:])
 	case "move":
 		return cmdMove(args[1:])
+	case "tag":
+		return cmdTag(args[1:])
 	case "password":
 		return cmdPassword(args[1:])
 	case "link":
