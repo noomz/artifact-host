@@ -23,7 +23,7 @@ import (
 
 func Main(args []string) int {
 	if len(args) < 1 {
-		fmt.Fprintln(os.Stderr, "usage: ah serve|publish|list|rename|project|folder|move|tag|password|link|access|user|team|admin")
+		fmt.Fprintln(os.Stderr, "usage: ah serve|publish|list|rename|project|folder|move|tag|password|link|access|quota|user|team|admin")
 		return 2
 	}
 	switch args[0] {
@@ -49,6 +49,8 @@ func Main(args []string) int {
 		return cmdLink(args[1:])
 	case "access":
 		return cmdAccess(args[1:])
+	case "quota":
+		return cmdQuota(args[1:])
 	case "user":
 		return cmdUser(args[1:])
 	case "team":
@@ -94,6 +96,11 @@ func cmdServe(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
+	defaultQuota, err := sites.ParseDefaultQuota(os.Getenv("ARTIFACT_HOST_DEFAULT_QUOTA"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
 	db, err := meta.Open(*sqlite)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -113,6 +120,7 @@ func cmdServe(args []string) int {
 	}
 	h := sites.New(db, s3)
 	h.Retention = retention
+	h.DefaultQuota = defaultQuota
 	go h.RunReconciler(context.Background(), 10*time.Minute)
 	srv := httpapi.New(h, admin, *base)
 	srv.ContentDomain = content
