@@ -35,7 +35,7 @@ func BenchmarkPublishBookkeeping(b *testing.B) {
 		if err := db.BeginVersion(ctx, "s", ver, files, now.Add(time.Minute), now); err != nil {
 			b.Fatal(err)
 		}
-		if err := db.CommitVersion(ctx, "s", ver, domain.VisPublic, "", nil, now); err != nil {
+		if err := db.CommitVersion(ctx, "s", ver, Commit{Visibility: domain.VisPublic}, now); err != nil {
 			b.Fatal(err)
 		}
 	}

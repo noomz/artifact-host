@@ -80,10 +80,10 @@ func TestVersionMovesFollowTheTable(t *testing.T) {
 	if err := db.BeginVersion(ctx, "s", "v1", []domain.VersionFile{{Path: "index.html", Size: 3, ContentType: "text/html"}}, now.Add(time.Minute), now); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.CommitVersion(ctx, "s", "v1", domain.VisPublic, "", nil, now); err != nil {
+	if err := db.CommitVersion(ctx, "s", "v1", Commit{Visibility: domain.VisPublic}, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.CommitVersion(ctx, "s", "v1", domain.VisPublic, "", nil, now); !errors.Is(err, ErrLeaseLost) {
+	if err := db.CommitVersion(ctx, "s", "v1", Commit{Visibility: domain.VisPublic}, now); !errors.Is(err, ErrLeaseLost) {
 		t.Fatalf("second commit: %v", err)
 	}
 	if err := db.DeleteVersion(ctx, "v1", domain.VersionCommitted); err == nil {
@@ -105,7 +105,7 @@ func TestVersionMovesFollowTheTable(t *testing.T) {
 	if err := db.BeginVersion(ctx, "s", "v2", nil, now.Add(time.Minute), now); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.CommitVersion(ctx, "s", "v2", domain.VisPublic, "", nil, now.Add(2*time.Minute)); !errors.Is(err, ErrLeaseLost) {
+	if err := db.CommitVersion(ctx, "s", "v2", Commit{Visibility: domain.VisPublic}, now.Add(2*time.Minute)); !errors.Is(err, ErrLeaseLost) {
 		t.Fatalf("commit after the lease ended: %v", err)
 	}
 	if ok, err := db.AbandonExpired(ctx, "v2", now); err != nil || ok {

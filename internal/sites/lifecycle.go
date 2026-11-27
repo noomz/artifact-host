@@ -17,8 +17,9 @@ const leaseTTL = time.Minute
 // publishVersion stores files as a new version of site and makes it current
 // (V12): the row goes in uploading under the site lock, files go to S3
 // outside it while the lease is renewed, then the site lock is taken again to
-// commit and prune. A failure abandons the version and deletes its files.
-func (h *Host) publishVersion(ctx context.Context, site domain.SiteID, files []domain.File, vis domain.Visibility, team domain.TeamID, name *string) (domain.VersionID, error) {
+// commit, apply c, and prune. A failure abandons the version and deletes its
+// files.
+func (h *Host) publishVersion(ctx context.Context, site domain.SiteID, files []domain.File, c meta.Commit) (domain.VersionID, error) {
 	ver := domain.VersionID(NewID())
 	inventory := make([]domain.VersionFile, len(files))
 	for i, f := range files {
@@ -42,13 +43,10 @@ func (h *Host) publishVersion(ctx context.Context, site domain.SiteID, files []d
 	unlock = h.locks.lock(site)
 	defer unlock()
 	if err == nil {
-		err = h.Meta.CommitVersion(ctx, site, ver, vis, team, name, h.now())
+		err = h.Meta.CommitVersion(ctx, site, ver, c, h.now())
 	}
 	if err != nil {
 		h.abandon(context.WithoutCancel(ctx), site, ver)
-		if errors.Is(err, domain.ErrInvalid) {
-			return "", errPublicWithGrants
-		}
 		return "", err
 	}
 	if h.Retention.Prune {

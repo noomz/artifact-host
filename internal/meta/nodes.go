@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/noomz/artifact-host/internal/domain"
 
@@ -301,14 +302,51 @@ func (m *DB) RenameNode(ctx context.Context, id domain.NodeID, name string) erro
 // MoveNode reparents a folder or artifact. It rejects with ErrInvalid a move
 // of a project, a move under an artifact, a cycle, a folder leaving its
 // project, a move into another owner's project, and a folder depth past
-// MaxFolderDepth; with ErrConflict a move of or into a node being deleted.
-func (m *DB) MoveNode(ctx context.Context, id, parent domain.NodeID) error {
+// MaxFolderDepth; with ErrConflict a move of or into a node being deleted;
+// and with ErrGrantExposed a move that leaves a granted artifact in the
+// moved subtree effectively public (V6).
+func (m *DB) MoveNode(ctx context.Context, id, parent domain.NodeID, now time.Time) error {
 	tx, err := m.sql.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	if err := moveNode(ctx, tx, id, parent); err != nil {
+		return err
+	}
+	if err := refuseExposedGrants(ctx, tx, id, now); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// SetVisibility sets a node's own visibility and sharing team: an
+// artifact's on its site row, a project's or folder's on its node. The caller
+// checks that vis and team fit the node's kind. It returns ErrConflict on a
+// node being deleted, ErrInvalid for a team that does not exist, and
+// ErrGrantExposed, changing nothing, when a granted artifact in the subtree
+// would end up effectively public (V6).
+func (m *DB) SetVisibility(ctx context.Context, id domain.NodeID, vis domain.Visibility, team domain.TeamID, now time.Time) error {
+	tx, err := m.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	n, err := nodeByID(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if n.State != domain.StateLive {
+		return domain.ErrConflict
+	}
+	table := "nodes"
+	if n.Kind == domain.KindArtifact {
+		table = "sites"
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE `+table+` SET visibility = ?, team_id = ? WHERE id = ?`, vis, nullIfEmpty(string(team)), id); err != nil {
+		return unknownTeam(err)
+	}
+	if err := refuseExposedGrants(ctx, tx, id, now); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -407,27 +445,6 @@ func defaultProject(ctx context.Context, q queryer, owner domain.UserID) (domain
 	return id, err
 }
 
-// PlaceArtifact moves an artifact under parent, unless parent is empty, and
-// sets its thumbnail setting, unless thumbs is empty, in one transaction.
-func (m *DB) PlaceArtifact(ctx context.Context, site domain.SiteID, parent domain.NodeID, thumbs domain.Thumbnails) error {
-	tx, err := m.sql.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if parent != "" {
-		if err := moveNode(ctx, tx, domain.NodeID(site), parent); err != nil {
-			return err
-		}
-	}
-	if thumbs != "" {
-		if _, err := tx.ExecContext(ctx, `UPDATE nodes SET thumbnails = ? WHERE id = ? AND kind = 'artifact'`, thumbs, site); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
-}
-
 // BeginDelete marks a node and its subtree deleting and returns the subtree.
 // A live node with children needs recursive, else ErrConflict. A default
 // project is ErrConflict, recursive or not. A node already deleting is a
@@ -463,6 +480,15 @@ func (m *DB) BeginDelete(ctx context.Context, id domain.NodeID, recursive bool) 
 // its node.
 func (m *DB) DeleteContainers(ctx context.Context, id domain.NodeID) error {
 	_, err := m.sql.ExecContext(ctx, subtreeIDs+`DELETE FROM nodes WHERE kind <> 'artifact' AND state = 'deleting' AND id IN (SELECT id FROM down)`, id)
+	return err
+}
+
+// unknownTeam maps a foreign key failure on a team id to ErrInvalid.
+func unknownTeam(err error) error {
+	var e *sqlite.Error
+	if errors.As(err, &e) && e.Code() == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY {
+		return domain.ErrInvalid
+	}
 	return err
 }
 

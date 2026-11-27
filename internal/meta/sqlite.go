@@ -19,11 +19,13 @@ type DB struct {
 func Open(path string) (*DB, error) {
 	// The pragma is per connection, so it goes in the DSN to reach any
 	// connection database/sql opens later. Grant cleanup depends on cascades.
+	// Every transaction begins IMMEDIATE, taking the write lock up front, so
+	// what one reads cannot change before it writes (V6).
 	sep := "?"
 	if strings.Contains(path, "?") {
 		sep = "&"
 	}
-	db, err := sql.Open("sqlite", path+sep+"_pragma=foreign_keys(1)")
+	db, err := sql.Open("sqlite", path+sep+"_pragma=foreign_keys(1)&_txlock=immediate")
 	if err != nil {
 		return nil, err
 	}

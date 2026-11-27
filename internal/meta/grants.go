@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/noomz/artifact-host/internal/domain"
@@ -12,34 +13,80 @@ import (
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
+// ErrGrantExposed refuses a change that would leave an artifact with an
+// active password or link effectively public (V6).
+var ErrGrantExposed = fmt.Errorf("%w: remove password and links before making site public", domain.ErrInvalid)
+
+// refuseExposedGrants returns ErrGrantExposed if an artifact in the subtree
+// of id, id included, has an active grant and is effectively public. Call it
+// in the transaction that made a change, after the change: transactions begin
+// IMMEDIATE, so no grant or visibility change can land between the two.
+func refuseExposedGrants(ctx context.Context, q queryer, id domain.NodeID, now time.Time) error {
+	rows, err := q.QueryContext(ctx, subtreeIDs+`SELECT n.id FROM down JOIN nodes n ON n.id = down.id
+WHERE n.kind = 'artifact' AND (EXISTS (SELECT 1 FROM site_passwords WHERE site_id = n.id)
+  OR EXISTS (SELECT 1 FROM site_links WHERE site_id = n.id AND expires_at > ?))`, id, now.Unix())
+	if err != nil {
+		return err
+	}
+	var granted []domain.NodeID
+	for rows.Next() {
+		var g domain.NodeID
+		if err := rows.Scan(&g); err != nil {
+			rows.Close()
+			return err
+		}
+		granted = append(granted, g)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, g := range granted {
+		c, err := chain(ctx, q, g)
+		if err != nil {
+			return err
+		}
+		if domain.EffectivePublic(c) {
+			return ErrGrantExposed
+		}
+	}
+	return nil
+}
+
+// grantable loads a site's chain in tx for a new grant: ErrNotFound when no
+// such site, ErrConflict while it is being deleted, and ErrInvalid when it is
+// effectively public (V6).
+func grantable(ctx context.Context, tx *sql.Tx, site domain.SiteID) error {
+	c, err := chain(ctx, tx, domain.NodeID(site))
+	if err != nil {
+		return err
+	}
+	switch {
+	case c[0].Kind != domain.KindArtifact:
+		return domain.ErrNotFound
+	case c[0].State != domain.StateLive:
+		return domain.ErrConflict
+	case domain.EffectivePublic(c):
+		return domain.ErrInvalid
+	}
+	return nil
+}
+
 // SetSitePassword replaces the site's password. The new row has a new ID, so
 // sessions from the old password cascade away, and a login still verifying the
-// old password cannot create a session afterwards. It returns ErrInvalid on a
-// public site. The DELETE takes the write lock first, so the visibility read
-// cannot go stale before the INSERT.
+// old password cannot create a session afterwards. It returns ErrInvalid on an
+// effectively public site.
 func (m *DB) SetSitePassword(ctx context.Context, p domain.SitePassword) error {
 	tx, err := m.sql.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if err := grantable(ctx, tx, p.Site); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM site_passwords WHERE site_id = ?`, p.Site); err != nil {
 		return err
-	}
-	var vis domain.Visibility
-	var state domain.NodeState
-	err = tx.QueryRowContext(ctx, `SELECT s.visibility, COALESCE(n.state, 'live') FROM sites s LEFT JOIN nodes n ON n.id = s.id WHERE s.id = ?`, p.Site).Scan(&vis, &state)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.ErrNotFound
-	}
-	if err != nil {
-		return err
-	}
-	if state != domain.StateLive {
-		return domain.ErrConflict
-	}
-	if vis == domain.VisPublic {
-		return domain.ErrInvalid
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO site_passwords (id, site_id, hash) VALUES (?, ?, ?)`, p.ID, p.Site, p.Hash); err != nil {
 		return staleGrant(err)
@@ -61,31 +108,23 @@ func (m *DB) SitePassword(ctx context.Context, site domain.SiteID) (domain.SiteP
 	return p, err
 }
 
-// CreateSiteLink returns ErrInvalid on a public site and ErrConflict on one
-// being deleted. One statement checks and inserts, so a publish to public or
-// a delete cannot slip between the two.
+// CreateSiteLink returns ErrInvalid on an effectively public site and
+// ErrConflict on one being deleted. Check and insert share one transaction,
+// so a publish, move, or visibility change cannot slip between them.
 func (m *DB) CreateSiteLink(ctx context.Context, l domain.SiteLink, tokenHash []byte) error {
-	res, err := m.sql.ExecContext(ctx, `INSERT INTO site_links (id, site_id, token_hash, label, created_at, expires_at)
-SELECT ?, id, ?, ?, ?, ? FROM sites WHERE id = ? AND visibility <> ?
-AND NOT EXISTS (SELECT 1 FROM nodes WHERE id = sites.id AND state = 'deleting')`,
-		l.ID, tokenHash, l.Label, l.CreatedAt.Unix(), l.ExpiresAt.Unix(), l.Site, domain.VisPublic)
+	tx, err := m.sql.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
+	defer tx.Rollback()
+	if err := grantable(ctx, tx, l.Site); err != nil {
 		return err
 	}
-	if n == 0 {
-		if _, err := m.Site(ctx, l.Site); err != nil {
-			return err
-		}
-		if n, err := m.Node(ctx, domain.NodeID(l.Site)); err == nil && n.State != domain.StateLive {
-			return domain.ErrConflict
-		}
-		return domain.ErrInvalid
+	if _, err := tx.ExecContext(ctx, `INSERT INTO site_links (id, site_id, token_hash, label, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		l.ID, l.Site, tokenHash, l.Label, l.CreatedAt.Unix(), l.ExpiresAt.Unix()); err != nil {
+		return err
 	}
-	return nil
+	return tx.Commit()
 }
 
 // SiteLinks lists all of a site's links, including expired ones.

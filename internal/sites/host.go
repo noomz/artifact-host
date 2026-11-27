@@ -94,35 +94,32 @@ func (h *Host) Publish(ctx context.Context, actor domain.Principal, in PublishIn
 	if err := vis.Check(team); err != nil {
 		return PublishOut{}, err
 	}
-	// CommitVersion enforces this too. Checking here refuses before any upload.
-	if existing != nil && vis == domain.VisPublic {
-		active, err := h.Meta.HasActiveGrant(ctx, existing.ID, time.Now())
-		if err != nil {
-			return PublishOut{}, err
-		}
-		if active {
-			return PublishOut{}, errPublicWithGrants
-		}
-	}
-
 	place, err := h.placeArtifact(ctx, actor, chain, in)
 	if err != nil {
 		return PublishOut{}, err
 	}
 
+	commit := meta.Commit{Visibility: vis, Team: team, Name: in.Name}
 	siteID := in.Site
-	owner := actor.User
 	if existing != nil {
-		siteID = existing.ID
-		owner = existing.Owner
+		// CommitVersion enforces V6 too. Checking here refuses before any
+		// upload.
+		exposed, err := h.exposesGrant(ctx, chain, vis, team, place.parent)
+		if err != nil {
+			return PublishOut{}, err
+		}
+		if exposed {
+			return PublishOut{}, errPublicWithGrants
+		}
+		commit.Parent, commit.Thumbnails = place.parent, place.thumbs
 	} else {
-		if owner == "" {
+		if actor.User == "" {
 			return PublishOut{}, domain.ErrUnauthorized
 		}
 		siteID = domain.SiteID(NewID())
 		if err := h.Meta.InsertArtifact(ctx, domain.Site{
 			ID:         siteID,
-			Owner:      owner,
+			Owner:      actor.User,
 			Team:       team,
 			Visibility: vis,
 		}, place.parent, place.thumbs); err != nil {
@@ -130,16 +127,30 @@ func (h *Host) Publish(ctx context.Context, actor domain.Principal, in PublishIn
 		}
 	}
 
-	ver, err := h.publishVersion(ctx, siteID, files, vis, team, in.Name)
+	ver, err := h.publishVersion(ctx, siteID, files, commit)
 	if err != nil {
 		return PublishOut{}, err
 	}
-	if existing != nil {
-		if err := h.Meta.PlaceArtifact(ctx, siteID, place.parent, place.thumbs); err != nil {
-			return PublishOut{}, err
+	return PublishOut{Site: siteID, Version: ver}, nil
+}
+
+// exposesGrant reports whether republishing the artifact at the head of chain
+// with vis and team, under parent unless it is "", would leave it with an
+// active grant while effectively public (V6).
+func (h *Host) exposesGrant(ctx context.Context, chain []domain.Node, vis domain.Visibility, team domain.TeamID, parent domain.NodeID) (bool, error) {
+	active, err := h.Meta.HasActiveGrant(ctx, domain.SiteID(chain[0].ID), h.now())
+	if err != nil || !active {
+		return false, err
+	}
+	above := chain[1:]
+	if parent != "" {
+		if above, err = h.Meta.Chain(ctx, parent); err != nil {
+			return false, err
 		}
 	}
-	return PublishOut{Site: siteID, Version: ver}, nil
+	head := chain[0]
+	head.Visibility, head.Team = vis, team
+	return domain.EffectivePublic(append([]domain.Node{head}, above...)), nil
 }
 
 func (h *Host) Open(ctx context.Context, actor *domain.Principal, siteID domain.SiteID, filePath string) (io.ReadCloser, string, error) {

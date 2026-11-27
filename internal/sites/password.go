@@ -12,6 +12,7 @@ import (
 	"golang.org/x/crypto/argon2"
 
 	"github.com/noomz/artifact-host/internal/domain"
+	"github.com/noomz/artifact-host/internal/meta"
 )
 
 const (
@@ -36,7 +37,7 @@ const (
 var (
 	errBadPasswordLength = fmt.Errorf("%w: password must be %d to %d bytes", domain.ErrInvalid, PasswordMinBytes, PasswordMaxBytes)
 	errGrantOnPublic     = fmt.Errorf("%w: public site cannot have a password or links", domain.ErrInvalid)
-	errPublicWithGrants  = fmt.Errorf("%w: remove password and links before making site public", domain.ErrInvalid)
+	errPublicWithGrants  = meta.ErrGrantExposed
 	errBadPasswordHash   = errors.New("stored password hash is malformed")
 
 	// argonSlots caps concurrent hashes, because each one holds argonMemoryKiB and

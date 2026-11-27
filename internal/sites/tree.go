@@ -146,7 +146,7 @@ func (h *Host) Move(ctx context.Context, actor domain.Principal, id domain.NodeI
 	if _, err := h.node(ctx, actor, parent, "", toWrite); err != nil {
 		return err
 	}
-	return h.Meta.MoveNode(ctx, id, parent)
+	return h.Meta.MoveNode(ctx, id, parent, h.now())
 }
 
 // DeleteNode deletes a project or folder and, with recursive, everything in

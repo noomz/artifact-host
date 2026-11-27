@@ -98,13 +98,24 @@ func (m *DB) RenewLease(ctx context.Context, ver domain.VersionID, until time.Ti
 	return n == 1, err
 }
 
+// Commit is what a publish changes on its site as its version goes live.
+type Commit struct {
+	Visibility domain.Visibility
+	Team       domain.TeamID
+	// Name nil keeps the name.
+	Name *string
+	// Parent "" keeps the artifact where it is.
+	Parent domain.NodeID
+	// Thumbnails "" keeps the setting.
+	Thumbnails domain.Thumbnails
+}
+
 // CommitVersion marks an uploading version committed and makes it the site's
-// current version, with the publish's visibility, team, and name, in one
-// transaction. It returns ErrLeaseLost if the version is no longer uploading
-// under a live lease, and ErrInvalid, changing nothing, if it would make a
-// site with an active grant public: one statement checks grants and updates
-// the site, so a concurrent grant cannot land between them.
-func (m *DB) CommitVersion(ctx context.Context, site domain.SiteID, ver domain.VersionID, vis domain.Visibility, team domain.TeamID, name *string, now time.Time) error {
+// current version, applying c, in one transaction. It returns ErrLeaseLost if
+// the version is no longer uploading under a live lease, an error from
+// MoveNode for a bad Parent, and ErrGrantExposed, changing nothing, if the
+// site has an active grant and would end up effectively public (V6).
+func (m *DB) CommitVersion(ctx context.Context, site domain.SiteID, ver domain.VersionID, c Commit, now time.Time) error {
 	tx, err := m.sql.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -125,20 +136,22 @@ func (m *DB) CommitVersion(ctx context.Context, site domain.SiteID, ver domain.V
 		}
 		return ErrLeaseLost
 	}
-	var t any
-	if team != "" {
-		t = string(team)
+	if c.Parent != "" {
+		if err := moveNode(ctx, tx, domain.NodeID(site), c.Parent); err != nil {
+			return err
+		}
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE sites SET current_version = ?, visibility = ?, team_id = ?, name = COALESCE(?, name)
-WHERE id = ? AND (? <> ? OR NOT (EXISTS (SELECT 1 FROM site_passwords WHERE site_id = sites.id) OR EXISTS (SELECT 1 FROM site_links WHERE site_id = sites.id AND expires_at > ?)))`,
-		ver, vis, t, name, site, vis, domain.VisPublic, now.Unix())
-	if err != nil {
+	if c.Thumbnails != "" {
+		if _, err := tx.ExecContext(ctx, `UPDATE nodes SET thumbnails = ? WHERE id = ? AND kind = 'artifact'`, c.Thumbnails, site); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE sites SET current_version = ?, visibility = ?, team_id = ?, name = COALESCE(?, name) WHERE id = ?`,
+		ver, c.Visibility, nullIfEmpty(string(c.Team)), c.Name, site); err != nil {
 		return err
 	}
-	if n, err := res.RowsAffected(); err != nil {
+	if err := refuseExposedGrants(ctx, tx, domain.NodeID(site), now); err != nil {
 		return err
-	} else if n == 0 {
-		return domain.ErrInvalid
 	}
 	return tx.Commit()
 }
