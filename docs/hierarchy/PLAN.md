@@ -38,8 +38,8 @@ Shared writes: each PR appends one entry to the P0 migration list and owns its o
 
 ## P1 version lifecycle (T1)
 
-- [ ] Depends: P0
-- [ ] Files: `internal/meta/versions.go`, `internal/blob/s3.go` (`List` with sizes), `internal/sites/host.go`, `internal/sites/reconcile.go`, `internal/cli/cli.go` (`ah admin backfill-sizes`)
+- [x] Depends: P0
+- [x] Files: `internal/domain/version.go`, `internal/meta/versions.go`, `internal/blob/` (`List` with sizes), `internal/sites/{lifecycle,locks,reconcile,backfill,retention}.go`, `internal/httpapi` admin backfill route, `internal/cli/cli.go`, `scripts/publish-probe.sh`
 - [ ] Change: `seq`, `state`, `lease_until`, `bytes`, `version_files`; per-site lock; publish uploading → committed under lease; prune after promotion behind `ARTIFACT_HOST_PRUNE`; reconciler with abandoned second sweep; resumable inventory backfill
 - [ ] Result: per-owner `sum(bytes)` equals `aws s3 ls --recursive --summarize` over their prefixes
 - [ ] Unit: Lifecycle suite; failed put, failed delete, kill mid-prune, kill mid-upload, expired lease with late put, two same-site publishes finishing in reverse order end at N, `KEEP_VERSIONS=1`, `KEEP_VERSIONS=0` rejected; legacy failed-upload rows removed
