@@ -27,9 +27,10 @@ type Host struct {
 	// DefaultQuota is the limit of an owner with none of its own; nil is none.
 	DefaultQuota *int64
 
-	locks siteLocks
-	now   func() time.Time
-	lease time.Duration
+	locks  siteLocks
+	thumbs thumbWorker
+	now    func() time.Time
+	lease  time.Duration
 }
 
 func New(m *meta.DB, b blob.Store) *Host {

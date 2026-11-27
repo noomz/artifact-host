@@ -65,6 +65,7 @@ type nodePatch struct {
 	OwnerTeam  *domain.TeamID     `json:"owner_team_id"`
 	TeamID     *domain.TeamID     `json:"team_id"`
 	Visibility *domain.Visibility `json:"visibility"`
+	Thumbnails *domain.Thumbnails `json:"thumbnails"`
 }
 
 // sharing is the visibility and team a POST sets; omitted means inherit.
@@ -152,7 +153,7 @@ func (s *Server) patchProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body, err := decodeNodePatch(r)
-	if err == nil && ((body.Name == nil && !body.setsVisibility()) || body.Parent != nil || body.OwnerTeam != nil) {
+	if err == nil && ((body.Name == nil && !body.setsVisibility() && body.Thumbnails == nil) || body.Parent != nil || body.OwnerTeam != nil) {
 		err = domain.ErrInvalid
 	}
 	if err != nil {
@@ -162,6 +163,12 @@ func (s *Server) patchProject(w http.ResponseWriter, r *http.Request) {
 	id := domain.NodeID(r.PathValue("id"))
 	if body.setsVisibility() {
 		if err := s.Host.SetVisibility(r.Context(), actor, id, domain.KindProject, body.Visibility, body.TeamID); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
+	if body.Thumbnails != nil {
+		if err := s.Host.SetThumbnails(r.Context(), actor, id, domain.KindProject, *body.Thumbnails); err != nil {
 			writeErr(w, err)
 			return
 		}
@@ -265,7 +272,7 @@ func (s *Server) patchFolder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body, err := decodeNodePatch(r)
-	if err == nil && ((body.Name == nil && body.Parent == nil && !body.setsVisibility()) || body.OwnerTeam != nil) {
+	if err == nil && ((body.Name == nil && body.Parent == nil && !body.setsVisibility() && body.Thumbnails == nil) || body.OwnerTeam != nil) {
 		err = domain.ErrInvalid
 	}
 	if err != nil {
@@ -287,6 +294,12 @@ func (s *Server) patchNode(w http.ResponseWriter, r *http.Request, actor domain.
 	}
 	if body.setsVisibility() {
 		if err := s.Host.SetVisibility(ctx, actor, id, kind, body.Visibility, body.TeamID); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
+	if body.Thumbnails != nil {
+		if err := s.Host.SetThumbnails(ctx, actor, id, kind, *body.Thumbnails); err != nil {
 			writeErr(w, err)
 			return
 		}

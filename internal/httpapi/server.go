@@ -302,7 +302,7 @@ func (s *Server) patchSite(w http.ResponseWriter, r *http.Request) {
 	}
 	var body nodePatch
 	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
-	if err := dec.Decode(&body); err != nil || (body.Name == nil && body.Parent == nil && !body.setsVisibility()) || body.OwnerTeam != nil {
+	if err := dec.Decode(&body); err != nil || (body.Name == nil && body.Parent == nil && !body.setsVisibility() && body.Thumbnails == nil) || body.OwnerTeam != nil {
 		writeErr(w, domain.ErrInvalid)
 		return
 	}
