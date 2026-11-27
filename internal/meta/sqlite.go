@@ -152,19 +152,15 @@ func (m *DB) SetUserTokenHash(ctx context.Context, id domain.UserID, tokenHash [
 	return nil
 }
 
-func (m *DB) CountSitesByOwner(ctx context.Context, id domain.UserID) (int, error) {
-	var n int
-	err := m.sql.QueryRowContext(ctx, `SELECT COUNT(*) FROM sites WHERE owner_id = ?`, id).Scan(&n)
-	return n, err
-}
-
+// DeleteUser returns ErrConflict while the user owns any project, empty
+// ones included, or created any site.
 func (m *DB) DeleteUser(ctx context.Context, id domain.UserID) error {
-	n, err := m.CountSitesByOwner(ctx, id)
-	if err != nil {
+	var n int
+	if err := m.sql.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM sites WHERE owner_id = ?) + (SELECT COUNT(*) FROM nodes WHERE owner_user_id = ?)`, id, id).Scan(&n); err != nil {
 		return err
 	}
 	if n > 0 {
-		return domain.ErrInvalid
+		return domain.ErrConflict
 	}
 	res, err := m.sql.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id)
 	if err != nil {
@@ -228,19 +224,15 @@ func (m *DB) RemoveMember(ctx context.Context, team domain.TeamID, user domain.U
 	return err
 }
 
-func (m *DB) CountSitesByTeam(ctx context.Context, id domain.TeamID) (int, error) {
-	var n int
-	err := m.sql.QueryRowContext(ctx, `SELECT COUNT(*) FROM sites WHERE team_id = ?`, id).Scan(&n)
-	return n, err
-}
-
+// DeleteTeam returns ErrConflict while the team owns any project or is the
+// team of any node or site.
 func (m *DB) DeleteTeam(ctx context.Context, id domain.TeamID) error {
-	n, err := m.CountSitesByTeam(ctx, id)
-	if err != nil {
+	var n int
+	if err := m.sql.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM sites WHERE team_id = ?) + (SELECT COUNT(*) FROM nodes WHERE owner_team_id = ? OR team_id = ?)`, id, id, id).Scan(&n); err != nil {
 		return err
 	}
 	if n > 0 {
-		return domain.ErrInvalid
+		return domain.ErrConflict
 	}
 	res, err := m.sql.ExecContext(ctx, `DELETE FROM teams WHERE id = ?`, id)
 	if err != nil {

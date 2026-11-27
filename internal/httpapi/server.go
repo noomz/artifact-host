@@ -471,6 +471,8 @@ func writeErr(w http.ResponseWriter, err error) {
 		code = http.StatusNotFound
 	case errors.Is(err, domain.ErrInvalid):
 		code = http.StatusBadRequest
+	case errors.Is(err, domain.ErrConflict):
+		code = http.StatusConflict
 	case errors.Is(err, errBodyTooLarge):
 		code = http.StatusRequestEntityTooLarge
 	}

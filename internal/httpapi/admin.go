@@ -3,6 +3,7 @@ package httpapi
 import (
 	"crypto/subtle"
 	"embed"
+	"errors"
 	"html/template"
 	"net/http"
 	"strings"
@@ -26,8 +27,8 @@ var adminErrText = map[string]string{
 	"rate":          "Too many sign-in attempts. Wait and try again.",
 	"name":          "A name is required.",
 	"user_required": "Pick a user.",
-	"owns_sites":    "That user still owns sites.",
-	"team_sites":    "That team is still used by sites.",
+	"owns_sites":    "That user still owns sites or projects. Delete its projects first: DELETE /v1/projects/{id}?recursive=true with the admin token.",
+	"team_sites":    "That team still owns projects or is used by sites.",
 }
 
 type teamView struct {
@@ -202,7 +203,7 @@ func (s *Server) adminDeleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Host.Meta.DeleteUser(r.Context(), domain.UserID(r.PathValue("id"))); err != nil {
-		if err == domain.ErrInvalid {
+		if errors.Is(err, domain.ErrConflict) {
 			s.adminErr(w, r, "owns_sites")
 			return
 		}
@@ -237,7 +238,7 @@ func (s *Server) adminDeleteTeam(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Host.Meta.DeleteTeam(r.Context(), domain.TeamID(r.PathValue("id"))); err != nil {
-		if err == domain.ErrInvalid {
+		if errors.Is(err, domain.ErrConflict) {
 			s.adminErr(w, r, "team_sites")
 			return
 		}
