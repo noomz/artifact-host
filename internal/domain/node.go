@@ -45,7 +45,7 @@ func ParseThumbnailsHeader(s string) (Thumbnails, error) {
 }
 
 // MaxFolderDepth is the most folders on any path from a project to a leaf.
-const MaxFolderDepth = 8
+const MaxFolderDepth = 5
 
 // DefaultProject is the name of the project a user's artifacts land in when
 // the publisher names no project.
