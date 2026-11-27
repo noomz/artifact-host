@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/noomz/artifact-host/internal/blob"
 	"github.com/noomz/artifact-host/internal/httpapi"
@@ -22,7 +23,7 @@ import (
 
 func Main(args []string) int {
 	if len(args) < 1 {
-		fmt.Fprintln(os.Stderr, "usage: ah serve|publish|list|rename|password|link|access|user|team")
+		fmt.Fprintln(os.Stderr, "usage: ah serve|publish|list|rename|password|link|access|user|team|admin")
 		return 2
 	}
 	switch args[0] {
@@ -44,6 +45,8 @@ func Main(args []string) int {
 		return cmdUser(args[1:])
 	case "team":
 		return cmdTeam(args[1:])
+	case "admin":
+		return cmdAdmin(args[1:])
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command %s\n", args[0])
 		return 2
@@ -78,6 +81,11 @@ func cmdServe(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
+	retention, err := sites.ParseRetention(os.Getenv("ARTIFACT_HOST_KEEP_VERSIONS"), os.Getenv("ARTIFACT_HOST_PRUNE"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
 	db, err := meta.Open(*sqlite)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -96,6 +104,8 @@ func cmdServe(args []string) int {
 		return 1
 	}
 	h := sites.New(db, s3)
+	h.Retention = retention
+	go h.RunReconciler(context.Background(), 10*time.Minute)
 	srv := httpapi.New(h, admin, *base)
 	srv.ContentDomain = content
 	fmt.Fprintf(os.Stderr, "listening %s\n", *listen)

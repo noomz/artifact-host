@@ -57,6 +57,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/users", s.createUser)
 	mux.HandleFunc("POST /v1/teams", s.createTeam)
 	mux.HandleFunc("POST /v1/teams/{id}/members", s.addMember)
+	mux.HandleFunc("POST /v1/admin/backfill-sizes", s.backfillSizes)
 	mux.HandleFunc("POST /v1/sites", s.publish)
 	mux.HandleFunc("GET /v1/sites", s.listSites)
 	mux.HandleFunc("PATCH /v1/sites/{id}", s.renameSite)
