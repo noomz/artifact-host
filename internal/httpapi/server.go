@@ -60,7 +60,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/admin/backfill-sizes", s.backfillSizes)
 	mux.HandleFunc("POST /v1/sites", s.publish)
 	mux.HandleFunc("GET /v1/sites", s.listSites)
-	mux.HandleFunc("PATCH /v1/sites/{id}", s.renameSite)
+	mux.HandleFunc("PATCH /v1/sites/{id}", s.patchSite)
+	mux.HandleFunc("POST /v1/projects", s.createProject)
+	mux.HandleFunc("GET /v1/projects", s.listProjects)
+	mux.HandleFunc("PATCH /v1/projects/{id}", s.patchProject)
+	mux.HandleFunc("DELETE /v1/projects/{id}", s.deleteProject)
+	mux.HandleFunc("POST /v1/projects/{id}/folders", s.createFolder)
+	mux.HandleFunc("GET /v1/folders/{id}", s.getFolder)
+	mux.HandleFunc("PATCH /v1/folders/{id}", s.patchFolder)
+	mux.HandleFunc("DELETE /v1/folders/{id}", s.deleteFolder)
 	mux.HandleFunc("PUT /v1/sites/{id}/password", s.setSitePassword)
 	mux.HandleFunc("DELETE /v1/sites/{id}/password", s.clearSitePassword)
 	mux.HandleFunc("POST /v1/sites/{id}/links", s.createSiteLink)
@@ -179,12 +187,22 @@ func (s *Server) publish(w http.ResponseWriter, r *http.Request) {
 		}
 		name = &decoded
 	}
+	var thumbs domain.Thumbnails
+	if v := headerOr(r, "Thumbnails", "X-Thumbnails", ""); v != "" {
+		if thumbs, err = domain.ParseThumbnailsHeader(v); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
 	out, err := s.Host.Publish(r.Context(), actor, sites.PublishIn{
 		Name:       name,
 		Site:       domain.SiteID(headerOr(r, "Site-Id", "X-Site-Id", "")),
 		Visibility: vis,
 		Team:       domain.TeamID(headerOr(r, "Team-Id", "X-Team-Id", "")),
 		Files:      files,
+		Project:    domain.NodeID(headerOr(r, "Project-Id", "X-Project-Id", "")),
+		Folder:     domain.NodeID(headerOr(r, "Folder-Id", "X-Folder-Id", "")),
+		Thumbnails: thumbs,
 	})
 	if err != nil {
 		writeErr(w, err)
@@ -262,21 +280,20 @@ func containsFold(name, query string) bool {
 	return false
 }
 
-func (s *Server) renameSite(w http.ResponseWriter, r *http.Request) {
+// patchSite moves the site when parent_id is set, then renames it when name
+// is set. A name-only body behaves as it did before folders existed.
+func (s *Server) patchSite(w http.ResponseWriter, r *http.Request) {
 	actor, err := s.principal(r)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	if actor.User == "" {
-		writeErr(w, domain.ErrUnauthorized)
-		return
-	}
 	var body struct {
-		Name *string `json:"name"`
+		Name   *string        `json:"name"`
+		Parent *domain.NodeID `json:"parent_id"`
 	}
 	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
-	if err := dec.Decode(&body); err != nil || body.Name == nil {
+	if err := dec.Decode(&body); err != nil || (body.Name == nil && body.Parent == nil) {
 		writeErr(w, domain.ErrInvalid)
 		return
 	}
@@ -285,12 +302,27 @@ func (s *Server) renameSite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.ErrInvalid)
 		return
 	}
+	id := domain.SiteID(r.PathValue("id"))
+	if body.Name != nil && actor.User == "" {
+		writeErr(w, domain.ErrUnauthorized)
+		return
+	}
+	if body.Parent != nil {
+		if err := s.Host.Move(r.Context(), actor, domain.NodeID(id), domain.KindArtifact, *body.Parent); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
+	if body.Name == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	name, err := domain.NormalizeName(*body.Name)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	if err := s.Host.Meta.RenameSite(r.Context(), domain.SiteID(r.PathValue("id")), actor.User, name); err != nil {
+	if err := s.Host.Meta.RenameSite(r.Context(), id, actor.User, name); err != nil {
 		writeErr(w, err)
 		return
 	}
