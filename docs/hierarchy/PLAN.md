@@ -58,6 +58,8 @@ Shared writes: each PR appends one entry to the P0 migration list and owns its o
 
 ## P3 resolver + team projects (T3)
 
+Carried from P1/P2 review: reconciler must finish nodes left `deleting` (V13); republish placement (`PlaceArtifact`) must run under the site lock inside commit, not after the version goes live; user endpoint to delete one artifact (V22) missing.
+
 - [ ] Depends: P2
 - [ ] Files: `internal/domain/acl.go`, `internal/meta/nodes.go` (chain via recursive CTE), `internal/meta/grants.go`, `internal/sites/*.go`, `internal/httpapi/content.go`, `internal/httpapi/server.go`, `internal/httpapi/grant.go`, `internal/httpapi/admin.go`
 - [ ] Change: `Access`, `EffectivePublic`; delete `CanRead(p, Site)`; replace every `site.Visibility == VisPublic` and `HasActiveGrant` routing decision (content.go:164, server.go:349 and all others found by grep); team projects; container visibility; V6 transactional checks; V7 grant rights; V10 scope on project/folder reads; V11 `/v1/sites` candidates and scope from project ownership
