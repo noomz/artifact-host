@@ -40,6 +40,11 @@ type PublishIn struct {
 	Visibility domain.Visibility
 	Team       domain.TeamID
 	Files      []domain.File
+	// Project and Folder place the artifact; both empty keeps an existing
+	// artifact's place. Empty Thumbnails keeps the setting.
+	Project    domain.NodeID
+	Folder     domain.NodeID
+	Thumbnails domain.Thumbnails
 }
 
 type PublishOut struct {
@@ -99,6 +104,11 @@ func (h *Host) Publish(ctx context.Context, actor domain.Principal, in PublishIn
 		}
 	}
 
+	place, err := h.placeArtifact(ctx, actor, existing, in)
+	if err != nil {
+		return PublishOut{}, err
+	}
+
 	siteID := in.Site
 	owner := actor.User
 	if existing != nil {
@@ -109,12 +119,12 @@ func (h *Host) Publish(ctx context.Context, actor domain.Principal, in PublishIn
 			return PublishOut{}, domain.ErrUnauthorized
 		}
 		siteID = domain.SiteID(NewID())
-		if err := h.Meta.InsertSite(ctx, domain.Site{
+		if err := h.Meta.InsertArtifact(ctx, domain.Site{
 			ID:         siteID,
 			Owner:      owner,
 			Team:       team,
 			Visibility: vis,
-		}); err != nil {
+		}, place.parent, place.thumbs); err != nil {
 			return PublishOut{}, err
 		}
 	}
@@ -122,6 +132,11 @@ func (h *Host) Publish(ctx context.Context, actor domain.Principal, in PublishIn
 	ver, err := h.publishVersion(ctx, siteID, files, vis, team, in.Name)
 	if err != nil {
 		return PublishOut{}, err
+	}
+	if existing != nil {
+		if err := h.Meta.PlaceArtifact(ctx, siteID, place.parent, place.thumbs); err != nil {
+			return PublishOut{}, err
+		}
 	}
 	return PublishOut{Site: siteID, Version: ver}, nil
 }
@@ -174,6 +189,10 @@ func (h *Host) DeleteSite(ctx context.Context, id domain.SiteID) error {
 	defer unlock()
 	h.locks.stopUploads(id)
 	if _, err := h.Meta.Site(ctx, id); err != nil {
+		return err
+	}
+	// Publish, move, and grants refuse a deleting artifact from here on.
+	if _, err := h.Meta.BeginDelete(ctx, domain.NodeID(id), true); err != nil {
 		return err
 	}
 	if err := h.Blob.DeletePrefix(ctx, string(id)+"/"); err != nil {

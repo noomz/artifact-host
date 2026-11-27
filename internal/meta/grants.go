@@ -27,12 +27,16 @@ func (m *DB) SetSitePassword(ctx context.Context, p domain.SitePassword) error {
 		return err
 	}
 	var vis domain.Visibility
-	err = tx.QueryRowContext(ctx, `SELECT visibility FROM sites WHERE id = ?`, p.Site).Scan(&vis)
+	var state domain.NodeState
+	err = tx.QueryRowContext(ctx, `SELECT s.visibility, COALESCE(n.state, 'live') FROM sites s LEFT JOIN nodes n ON n.id = s.id WHERE s.id = ?`, p.Site).Scan(&vis, &state)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.ErrNotFound
 	}
 	if err != nil {
 		return err
+	}
+	if state != domain.StateLive {
+		return domain.ErrConflict
 	}
 	if vis == domain.VisPublic {
 		return domain.ErrInvalid
@@ -57,11 +61,13 @@ func (m *DB) SitePassword(ctx context.Context, site domain.SiteID) (domain.SiteP
 	return p, err
 }
 
-// CreateSiteLink returns ErrInvalid on a public site. One statement checks
-// visibility and inserts, so a publish to public cannot slip between the two.
+// CreateSiteLink returns ErrInvalid on a public site and ErrConflict on one
+// being deleted. One statement checks and inserts, so a publish to public or
+// a delete cannot slip between the two.
 func (m *DB) CreateSiteLink(ctx context.Context, l domain.SiteLink, tokenHash []byte) error {
 	res, err := m.sql.ExecContext(ctx, `INSERT INTO site_links (id, site_id, token_hash, label, created_at, expires_at)
-SELECT ?, id, ?, ?, ?, ? FROM sites WHERE id = ? AND visibility <> ?`,
+SELECT ?, id, ?, ?, ?, ? FROM sites WHERE id = ? AND visibility <> ?
+AND NOT EXISTS (SELECT 1 FROM nodes WHERE id = sites.id AND state = 'deleting')`,
 		l.ID, tokenHash, l.Label, l.CreatedAt.Unix(), l.ExpiresAt.Unix(), l.Site, domain.VisPublic)
 	if err != nil {
 		return err
@@ -73,6 +79,9 @@ SELECT ?, id, ?, ?, ?, ? FROM sites WHERE id = ? AND visibility <> ?`,
 	if n == 0 {
 		if _, err := m.Site(ctx, l.Site); err != nil {
 			return err
+		}
+		if n, err := m.Node(ctx, domain.NodeID(l.Site)); err == nil && n.State != domain.StateLive {
+			return domain.ErrConflict
 		}
 		return domain.ErrInvalid
 	}
