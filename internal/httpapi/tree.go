@@ -22,6 +22,8 @@ type nodeResult struct {
 	Thumbnails domain.Thumbnails `json:"thumbnails"`
 	State      domain.NodeState  `json:"state"`
 	URL        string            `json:"url,omitempty"`
+	Tags       []domain.Tag      `json:"tags"`
+	FileTags   pathTags          `json:"file_tags,omitempty"`
 	Children   *[]*nodeResult    `json:"children,omitempty"`
 }
 
@@ -30,7 +32,7 @@ type nodeResult struct {
 func (s *Server) trees(nodes []domain.Node) []*nodeResult {
 	byID := make(map[domain.NodeID]*nodeResult, len(nodes))
 	for _, n := range nodes {
-		r := &nodeResult{ID: n.ID, Kind: n.Kind, Name: n.Name, Parent: n.Parent, Project: n.Project, Visibility: n.Visibility, Team: n.Team, Thumbnails: n.Thumbnails, State: n.State}
+		r := &nodeResult{ID: n.ID, Kind: n.Kind, Name: n.Name, Parent: n.Parent, Project: n.Project, Visibility: n.Visibility, Team: n.Team, Thumbnails: n.Thumbnails, State: n.State, Tags: []domain.Tag{}}
 		switch n.Kind {
 		case domain.KindProject:
 			r.OwnerUser, r.OwnerTeam = n.Owner.User(), n.Owner.Team()
@@ -132,8 +134,13 @@ func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	roots := s.trees(nodes)
+	if err := s.tagTrees(r.Context(), nodes, roots); err != nil {
+		writeErr(w, err)
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, s.trees(nodes))
+	writeJSON(w, http.StatusOK, roots)
 }
 
 // patchProject sets visibility first, then renames, so a refused visibility
@@ -240,8 +247,13 @@ func (s *Server) getFolder(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	roots := s.trees(nodes)
+	if err := s.tagTrees(r.Context(), nodes, roots); err != nil {
+		writeErr(w, err)
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, s.trees(nodes)[0])
+	writeJSON(w, http.StatusOK, roots[0])
 }
 
 // patchFolder moves the folder first, then sets visibility, then renames
