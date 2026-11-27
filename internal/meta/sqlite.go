@@ -87,14 +87,9 @@ func (m *DB) TeamsForUser(ctx context.Context, user domain.UserID) ([]domain.Tea
 	return out, rows.Err()
 }
 
+// InsertSite inserts a site into its owner's Default project.
 func (m *DB) InsertSite(ctx context.Context, s domain.Site) error {
-	var team any
-	if s.Team != "" {
-		team = string(s.Team)
-	}
-	_, err := m.sql.ExecContext(ctx, `INSERT INTO sites (id, owner_id, team_id, visibility, current_version, name) VALUES (?, ?, ?, ?, ?, ?)`,
-		s.ID, s.Owner, team, s.Visibility, nullVersion(s.Current), s.Name)
-	return err
+	return m.InsertArtifact(ctx, s, "", "")
 }
 
 func (m *DB) Site(ctx context.Context, id domain.SiteID) (domain.Site, error) {

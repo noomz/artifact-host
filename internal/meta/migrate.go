@@ -19,6 +19,7 @@ var migrations = []migration{
 	{1, "base schema", baseSchema},
 	{2, "sites.name", addSiteName},
 	{3, "version lifecycle", versionLifecycle},
+	{10, "nodes tree and Default projects", addNodes},
 }
 
 // migrate applies the steps the DB lacks. It refuses a DB that records a
