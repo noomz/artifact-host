@@ -23,7 +23,7 @@ import (
 
 func Main(args []string) int {
 	if len(args) < 1 {
-		fmt.Fprintln(os.Stderr, "usage: ah serve|publish|list|rename|password|link|access|user|team|admin")
+		fmt.Fprintln(os.Stderr, "usage: ah serve|publish|list|rename|project|folder|move|password|link|access|user|team|admin")
 		return 2
 	}
 	switch args[0] {
@@ -35,6 +35,12 @@ func Main(args []string) int {
 		return cmdList(args[1:])
 	case "rename":
 		return cmdRename(args[1:])
+	case "project":
+		return cmdProject(args[1:])
+	case "folder":
+		return cmdFolder(args[1:])
+	case "move":
+		return cmdMove(args[1:])
 	case "password":
 		return cmdPassword(args[1:])
 	case "link":
@@ -123,6 +129,10 @@ func cmdPublish(args []string) int {
 	team := fs.String("team", "", "team id when visibility=team")
 	site := fs.String("site", "", "existing site id to replace")
 	name := fs.String("name", "", "artifact display name")
+	project := fs.String("project", "", "project id (default: your Default project for a new site, unchanged for --site)")
+	folder := fs.String("folder", "", "folder id in --project")
+	thumbOn := fs.Bool("thumbnail", false, "render a thumbnail of this artifact")
+	thumbOff := fs.Bool("no-thumbnail", false, "do not render a thumbnail of this artifact")
 	base := fs.String("url", os.Getenv("ARTIFACT_HOST_URL"), "server URL")
 	token := fs.String("token", os.Getenv("ARTIFACT_HOST_TOKEN"), "user token")
 	if err := fs.Parse(args); err != nil {
@@ -133,6 +143,10 @@ func cmdPublish(args []string) int {
 	}
 	if *dir == "" || *base == "" || *token == "" {
 		fmt.Fprintln(os.Stderr, "publish needs a directory, --url or ARTIFACT_HOST_URL, and --token or ARTIFACT_HOST_TOKEN")
+		return 2
+	}
+	if *thumbOn && *thumbOff {
+		fmt.Fprintln(os.Stderr, "publish takes --thumbnail or --no-thumbnail, not both")
 		return 2
 	}
 	body, err := tarDir(*dir)
@@ -159,6 +173,18 @@ func cmdPublish(args []string) int {
 	}
 	if *site != "" {
 		req.Header.Set("Site-Id", *site)
+	}
+	if *project != "" {
+		req.Header.Set("Project-Id", *project)
+	}
+	if *folder != "" {
+		req.Header.Set("Folder-Id", *folder)
+	}
+	if *thumbOn {
+		req.Header.Set("Thumbnails", "on")
+	}
+	if *thumbOff {
+		req.Header.Set("Thumbnails", "off")
 	}
 	return dump(req)
 }
@@ -286,7 +312,10 @@ func cmdTeam(args []string) int {
 }
 
 func dump(req *http.Request) int {
-	res, err := http.DefaultClient.Do(req)
+	return printResponse(http.DefaultClient.Do(req))
+}
+
+func printResponse(res *http.Response, err error) int {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
