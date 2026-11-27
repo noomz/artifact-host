@@ -99,6 +99,30 @@
   </section>
 
   <section>
+    <h2>Quotas</h2>
+    <table>
+      <thead><tr><th>Owner</th><th>Usage</th><th>Limit</th><th>Set limit</th></tr></thead>
+      <tbody>
+      {{range .Quotas}}
+        <tr>
+          <td>{{.Name}} <span class="mono muted">{{.Kind}} {{.ID}}</span></td>
+          <td{{if .Over}} class="err"{{end}}>{{.Usage}}</td>
+          <td>{{.Limit}}{{if and (ne .Limit "none") (not .Enforced)}} <span class="muted">(not enforced until sizes are backfilled)</span>{{end}}</td>
+          <td>
+            <form class="inline" method="post" action="/admin/quotas/{{.Kind}}/{{.ID}}"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+              <input name="limit" type="text" placeholder="1GiB, empty = default" size="18">
+              <button type="submit">Set</button>
+            </form>
+          </td>
+        </tr>
+      {{else}}
+        <tr><td colspan="4" class="muted">No users or teams</td></tr>
+      {{end}}
+      </tbody>
+    </table>
+  </section>
+
+  <section>
     <h2>Sites</h2>
     <table>
       <thead><tr><th>Name</th><th>ID</th><th>Visibility</th><th>Owner</th><th>Team</th><th>Access</th><th></th></tr></thead>

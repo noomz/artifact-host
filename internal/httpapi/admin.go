@@ -29,6 +29,7 @@ var adminErrText = map[string]string{
 	"user_required": "Pick a user.",
 	"owns_sites":    "That user still owns sites or projects, or a default project with content. The empty default project goes with the user. Delete the other projects first: DELETE /v1/projects/{id}?recursive=true with the admin token.",
 	"team_sites":    "That team still owns projects or is used by sites.",
+	"quota_size":    "Enter a limit such as 500MiB, 1GiB, or a number of bytes. Leave it empty to use the default.",
 }
 
 type teamView struct {
@@ -48,12 +49,13 @@ type siteView struct {
 }
 
 type dashData struct {
-	Users []domain.User
-	Teams []teamView
-	Sites []siteView
-	Base  string
-	Err   string
-	CSRF  string
+	Users  []domain.User
+	Teams  []teamView
+	Sites  []siteView
+	Quotas []quotaView
+	Base   string
+	Err    string
+	CSRF   string
 }
 
 func adminErrMsg(code string) string {
@@ -78,6 +80,7 @@ func (s *Server) mountAdmin(mux *http.ServeMux) {
 	post("/admin/sites/{id}/delete", s.adminDeleteSite)
 	post("/admin/sites/{id}/password/delete", s.adminClearPassword)
 	post("/admin/sites/{id}/links/{link_id}/delete", s.adminRevokeLink)
+	post("/admin/quotas/{kind}/{id}", s.adminSetQuota)
 }
 
 func adminHeaders(w http.ResponseWriter) {
@@ -351,7 +354,11 @@ func (s *Server) loadDash(r *http.Request) (dashData, error) {
 		}
 		views = append(views, siteView{Site: site, HasPassword: access.HasPassword, Links: links})
 	}
-	return dashData{Users: users, Teams: tv, Sites: views, Base: s.BaseURL}, nil
+	quotas, err := s.quotaViews(r)
+	if err != nil {
+		return dashData{}, err
+	}
+	return dashData{Users: users, Teams: tv, Sites: views, Quotas: quotas, Base: s.BaseURL}, nil
 }
 
 func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) bool {

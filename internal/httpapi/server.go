@@ -79,6 +79,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/sites/{id}/file-tags/{tag}", s.deleteFileTag)
 	mux.HandleFunc("PUT /v1/nodes/{id}/tags/{tag}", s.putNodeTag)
 	mux.HandleFunc("DELETE /v1/nodes/{id}/tags/{tag}", s.deleteNodeTag)
+	mux.HandleFunc("GET /v1/quota", s.getQuota)
+	mux.HandleFunc("PUT /v1/quotas/{kind}/{id}", s.putQuota)
 	mux.HandleFunc("GET /s/{id}", s.serve)
 	mux.HandleFunc("GET /s/{id}/{path...}", s.serve)
 	s.mountAdmin(mux)
@@ -476,6 +478,9 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 }
 
 func writeErr(w http.ResponseWriter, err error) {
+	if writeQuotaErr(w, err) {
+		return
+	}
 	code := http.StatusInternalServerError
 	switch {
 	case errors.Is(err, domain.ErrUnauthorized):
