@@ -24,6 +24,8 @@ type Host struct {
 	Meta      *meta.DB
 	Blob      blob.Store
 	Retention Retention
+	// DefaultQuota is the limit of an owner with none of its own; nil is none.
+	DefaultQuota *int64
 
 	locks siteLocks
 	now   func() time.Time
@@ -129,6 +131,9 @@ func (h *Host) Publish(ctx context.Context, actor domain.Principal, in PublishIn
 
 	ver, err := h.publishVersion(ctx, siteID, files, commit)
 	if err != nil {
+		if existing == nil {
+			h.forgetRefused(ctx, siteID, err)
+		}
 		return PublishOut{}, err
 	}
 	return PublishOut{Site: siteID, Version: ver}, nil

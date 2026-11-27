@@ -15,8 +15,9 @@ import (
 const leaseTTL = time.Minute
 
 // publishVersion stores files as a new version of site and makes it current
-// (V12): the row goes in uploading under the site lock, files go to S3
-// outside it while the lease is renewed, then the site lock is taken again to
+// (V12): under the site lock, old versions are pruned and the row goes in
+// uploading if the owner's quota admits it (V14); files go to S3 outside the
+// lock while the lease is renewed, then the site lock is taken again to
 // commit, apply c, and prune. A failure abandons the version and deletes its
 // files.
 func (h *Host) publishVersion(ctx context.Context, site domain.SiteID, files []domain.File, c meta.Commit) (domain.VersionID, error) {
@@ -27,8 +28,15 @@ func (h *Host) publishVersion(ctx context.Context, site domain.SiteID, files []d
 	}
 
 	unlock := h.locks.lock(site)
+	if h.Retention.Prune {
+		// A prune that fails leaves its versions counted, which only makes
+		// admission stricter.
+		if err := h.prune(context.WithoutCancel(ctx), site); err != nil {
+			log.Printf("prune %s before publish: %v", site, err)
+		}
+	}
 	now := h.now()
-	if err := h.Meta.BeginVersion(ctx, site, ver, inventory, now.Add(h.lease), now); err != nil {
+	if err := h.Meta.AdmitVersion(ctx, site, ver, inventory, now.Add(h.lease), now, h.DefaultQuota); err != nil {
 		unlock()
 		return "", err
 	}
