@@ -29,85 +29,14 @@ func Open(path string) (*DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	m := &DB{sql: db}
-	if err := m.migrate(); err != nil {
+	if err := migrate(db, migrations); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
-	return m, nil
+	return &DB{sql: db}, nil
 }
 
 func (m *DB) Close() error { return m.sql.Close() }
-
-func (m *DB) migrate() error {
-	_, err := m.sql.Exec(`
-CREATE TABLE IF NOT EXISTS users (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  token_hash BLOB NOT NULL UNIQUE
-);
-CREATE TABLE IF NOT EXISTS teams (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS team_members (
-  team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
-  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  PRIMARY KEY (team_id, user_id)
-);
-CREATE TABLE IF NOT EXISTS sites (
-  id TEXT PRIMARY KEY,
-  owner_id TEXT NOT NULL REFERENCES users(id),
-  team_id TEXT REFERENCES teams(id),
-  visibility TEXT NOT NULL,
-  current_version TEXT
-);
-CREATE TABLE IF NOT EXISTS versions (
-  id TEXT PRIMARY KEY,
-  site_id TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE
-);
-CREATE TABLE IF NOT EXISTS site_passwords (
-  id TEXT PRIMARY KEY,
-  site_id TEXT NOT NULL UNIQUE REFERENCES sites(id) ON DELETE CASCADE,
-  hash TEXT NOT NULL CHECK (hash LIKE '$argon2id$%'),
-  UNIQUE (id, site_id)
-);
-CREATE TABLE IF NOT EXISTS site_links (
-  id TEXT PRIMARY KEY,
-  site_id TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
-  token_hash BLOB NOT NULL UNIQUE CHECK (length(token_hash) = 32),
-  label TEXT NOT NULL DEFAULT '',
-  created_at INTEGER NOT NULL,
-  expires_at INTEGER NOT NULL,
-  UNIQUE (id, site_id)
-);
-CREATE INDEX IF NOT EXISTS site_links_site ON site_links (site_id);
-CREATE TABLE IF NOT EXISTS grant_sessions (
-  id_hash BLOB PRIMARY KEY CHECK (length(id_hash) = 32),
-  site_id TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
-  password_id TEXT,
-  link_id TEXT,
-  expires_at INTEGER NOT NULL,
-  CHECK ((password_id IS NULL) <> (link_id IS NULL)),
-  FOREIGN KEY (password_id, site_id) REFERENCES site_passwords(id, site_id) ON DELETE CASCADE,
-  FOREIGN KEY (link_id, site_id) REFERENCES site_links(id, site_id) ON DELETE CASCADE
-);
-CREATE INDEX IF NOT EXISTS grant_sessions_password ON grant_sessions (password_id, site_id);
-CREATE INDEX IF NOT EXISTS grant_sessions_link ON grant_sessions (link_id, site_id);
-CREATE INDEX IF NOT EXISTS grant_sessions_site ON grant_sessions (site_id);
-`)
-	if err != nil {
-		return err
-	}
-	var count int
-	if err := m.sql.QueryRow(`SELECT count(*) FROM pragma_table_info('sites') WHERE name = 'name'`).Scan(&count); err != nil {
-		return err
-	}
-	if count == 0 {
-		_, err = m.sql.Exec(`ALTER TABLE sites ADD COLUMN name TEXT NOT NULL DEFAULT ''`)
-	}
-	return err
-}
 
 func (m *DB) CreateUser(ctx context.Context, id domain.UserID, name string, tokenHash []byte) error {
 	_, err := m.sql.ExecContext(ctx, `INSERT INTO users (id, name, token_hash) VALUES (?, ?, ?)`, id, name, tokenHash)
