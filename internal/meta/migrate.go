@@ -21,6 +21,7 @@ var migrations = []migration{
 	{3, "version lifecycle", versionLifecycle},
 	{10, "nodes tree and Default projects", addNodes},
 	{11, "flag the Default project", flagDefaultProject},
+	{30, "node and file tags", addTags},
 }
 
 // migrate applies the steps the DB lacks. It refuses a DB that records a
