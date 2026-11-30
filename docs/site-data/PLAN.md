@@ -78,7 +78,7 @@ Every PR: `go test -p 2 -race -count=1 -timeout 300s ./...` passes, `go vet ./..
 - [x] Depends: D4, D5
 - [x] Files: `README.md`, `skill/SKILL.md`, `docs/site-data/demo/index.html` (transcript page), `scripts/data-browser-demo.sh` and `scripts/data-browser-demo.py` (browser proof), `docs/site-data/SPEC.md`
 - [x] Change: README "Site data" section and skill section with the fetch snippet; demo transcript page; spec marked as built
-- [ ] Result: on proxy-a, two friends behind one password edit one transcript (pending the user's go; shown on a local stack: `scripts/data-browser-demo.sh OUT_DIR` logs two Chromium contexts in with one password, a line reaches the other tab in about 2 s, a same-line edit gets 409 and "Keep both" stores both texts, and data off shows the page's error state, 19 checks pass. A control run with the page's edit guard removed fails at "B's poll does not overwrite B's open edit")
+- [ ] Result: on proxy-a, two friends behind one password edit one transcript (pending the user's go; shown on a local stack: `scripts/data-browser-demo.sh OUT_DIR` logs two Chromium contexts in with one password, a line reaches the other tab in about 2 s, a same-line edit gets 409 and "Keep both" stores both texts, data off shows the page's error state, and after `ah data clear` each tab gets one 410, reloads, and keeps polling, 25 checks pass. A control run with the page's edit guard removed fails at "B's poll does not overwrite B's open edit")
 - [x] Unit: n/a
 - [ ] Live: deploy (user go), HTTPS check with a throwaway user, cleanup through admin; confirm backup dir holds `site-data.db`
 - [x] Perf: n/a

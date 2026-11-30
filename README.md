@@ -77,13 +77,13 @@ Status, export, and clear work whether data is on or off. The site list in `/adm
 - A document is valid JSON of at most 1 MiB.
 - A document id is 1 to 128 characters from `A-Z a-z 0-9 . _ -`. A collection name is 1 to 64 characters from `a-z 0-9 _ -`, and `export` is reserved.
 - A site holds at most 10,000 live documents in at most 64 collections.
-- Document bytes count toward the owner's quota, the same as site versions (`ah quota`). A write that would go over the limit fails with 413 `quota_exceeded` and stores nothing. A write that makes a document smaller always succeeds.
+- Document bytes count toward the owner's quota, the same as site versions (`ah quota`). A write that would go over the limit fails with 413 `quota_exceeded` and stores nothing. A write that makes a document no larger is never refused for quota.
 - Each viewer may make 10 reads a second after a burst of 30, and 2 writes a second after a burst of 20. A site takes at most 20 writes a second in total. Past that the server answers 429 with `Retry-After`.
 - A deleted document leaves a tombstone for 30 days, so pollers see the delete.
 
 ### Use data from a page
 
-The page calls its own content host at `/__ah/data/COLLECTION`. Every request needs the header `X-AH-Data: 1`, which you set by hand. Writes also need `Content-Type: application/json`. The server refuses a write whose `Origin` is not the site's own content host. A same-origin `fetch` sends `Origin` by itself. ah sends no CORS headers, so a page on another site cannot call these routes. The content CSP allows `connect-src 'self'` only, so the page cannot send the documents to another host.
+The page calls its own content host at `/__ah/data/COLLECTION`. Every request needs the header `X-AH-Data: 1`, which you set by hand. Writes also need `Content-Type: application/json`. The server refuses a write whose `Origin` is not the site's own content host. A same-origin `fetch` sends `Origin` by itself. ah sends no CORS headers, so a page on another site cannot call these routes. The content CSP sets `connect-src 'self'`, so `fetch` and XHR from the page reach only the site's own host.
 
 | Request | Answer |
 | --- | --- |

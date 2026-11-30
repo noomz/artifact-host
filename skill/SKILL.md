@@ -52,7 +52,7 @@ If the server says passwords and share links need `ARTIFACT_HOST_CONTENT_DOMAIN`
 
 ## Pages that save shared data
 
-Use this when viewers of a protected page should save something together, like a shared transcript, list, or notes. The page has no other backend, and its CSP blocks calls to any other host.
+Use this when viewers of a protected page should save something together, like a shared transcript, list, or notes. The page has no other backend, and its CSP keeps `fetch` and XHR on the site's own host.
 
 1. The site must be `owner` or `team` with a password or link, never public. A public site never serves data.
 2. Turn data on: `ah publish --visibility owner --data on ./DIR`, or `ah data on SITE_ID` for an existing site.

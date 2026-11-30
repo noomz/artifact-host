@@ -143,7 +143,30 @@ with sync_playwright() as p:
 	except Exception:
 		ok = False
 	check("data on again: A recovers", ok and texts(a) == both, json.dumps(texts(a)))
+	check("data on again: B, loaded while data was off, recovers", wait_texts(b, both) is not None, json.dumps(texts(b)))
 	shot(a, "3-a-data-on-again")
+
+	# 4. The owner clears data: each page gets one 410, reloads from since=0,
+	# and keeps polling.
+	ah_run("data", "clear", site)
+	for who, page in tabs.items():
+		try:
+			page.wait_for_function("document.querySelectorAll('.line').length === 0", timeout=POLL_WINDOW_MS)
+			ok = True
+		except Exception:
+			ok = False
+		check(f"clear: {who} shows no lines within one poll", ok and page.locator("#error").is_hidden())
+	shot(b, "4-b-after-clear")
+	after = "Ben: second take"
+	b.fill("#draft", after)
+	with b.expect_response(lambda r: r.request.method == "PUT") as put:
+		b.click("#add")
+	waited = wait_texts(a, [after])
+	check("clear: polling resumes, A sees B's new line within one poll", put.value.status == 201 and waited is not None, f"{waited} ms")
+	for who, page in tabs.items():
+		gone = sum(1 for s in page.statuses if s[1] == 410)
+		check(f"clear: {who} got exactly one 410", gone == 1, str(gone))
+	shot(a, "4-a-new-line-after-clear")
 
 	for who, page in tabs.items():
 		conflicts = [s for s in page.statuses if s[1] == 409]

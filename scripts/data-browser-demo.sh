@@ -3,8 +3,8 @@
 # MinIO, publish docs/site-data/demo as an owner site with a password and
 # --data on, then drive two Chromium contexts with
 # scripts/data-browser-demo.py. Shows a line crossing tabs within one poll,
-# a same-line edit answered 409 and resolved, and data off giving a clean
-# error. Screenshots go to OUT_DIR. Exits 1 if a check fails.
+# a same-line edit answered 409 and resolved, data off giving a clean
+# error, and a clear answered 410 and reloaded. Screenshots go to OUT_DIR. Exits 1 if a check fails.
 #
 # Usage: scripts/data-browser-demo.sh OUT_DIR
 # Needs: docker, aws, jq, go, python3 with playwright and its Chromium.
