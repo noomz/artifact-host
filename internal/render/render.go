@@ -192,6 +192,7 @@ type job struct {
 	ready    chan string   // the page's session, once it is intercepted
 	failed   chan error    // the first error that ends the job
 	loaded   chan struct{} // closed on the page's load event
+	spent    chan struct{} // closed when the page passes Limits.Requests
 	activity chan struct{} // poked when a request starts or ends
 
 	mu          sync.Mutex
@@ -199,6 +200,7 @@ type job struct {
 	mainTarget  string
 	mainSession string
 	loadOnce    sync.Once
+	spendOnce   sync.Once
 	inflight    int
 	rep         Report
 }
@@ -210,6 +212,7 @@ func newJob(ctx context.Context, r *Renderer, site domain.SiteID, open OpenFunc)
 		ready:    make(chan string, 1),
 		failed:   make(chan error, 1),
 		loaded:   make(chan struct{}),
+		spent:    make(chan struct{}),
 		activity: make(chan struct{}, 1),
 	}
 }
@@ -248,14 +251,54 @@ func (j *job) deny(raw, reason string) {
 	}
 }
 
+// pausedRequest is what ah reads of a Fetch.requestPaused event. Decoding
+// it on the read loop drops the rest, such as post data, before a handler
+// holds it.
+type pausedRequest struct {
+	ID      string `json:"requestId"`
+	Request struct {
+		URL     string            `json:"url"`
+		Method  string            `json:"method"`
+		Headers map[string]string `json:"headers"`
+	} `json:"request"`
+}
+
 // event runs on the connection's read loop, so anything that calls Chrome
-// runs in its own goroutine.
+// runs in its own goroutine. It admits each target and request against the
+// job's caps before it starts one, so a page cannot make ah hold more than
+// Limits.Targets plus Limits.Requests handlers, and a flood past them costs
+// one decode each.
 func (j *job) event(m message) {
 	switch m.Method {
 	case "Target.attachedToTarget":
+		if !j.b.target() {
+			var p struct {
+				Target targetInfo `json:"targetInfo"`
+			}
+			_ = json.Unmarshal(m.Params, &p)
+			j.deny(p.Target.URL, "cap: targets")
+			return
+		}
 		j.spawn(func() { j.attached(m.Params) })
 	case "Fetch.requestPaused":
-		j.spawn(func() { j.paused(m.SessionID, m.Params) })
+		var p pausedRequest
+		if err := json.Unmarshal(m.Params, &p); err != nil {
+			return
+		}
+		if !j.b.request() {
+			// Left paused: the job ends and its browser context goes.
+			j.mu.Lock()
+			j.rep.Requests++
+			j.mu.Unlock()
+			j.deny(p.Request.URL, "cap: requests")
+			j.spendOnce.Do(func() { close(j.spent) })
+			return
+		}
+		done := j.track()
+		j.spawn(func() {
+			defer done()
+			j.paused(m.SessionID, p)
+		})
 	case "Page.loadEventFired":
 		if j.isMain(m.SessionID) {
 			j.loadOnce.Do(func() { close(j.loaded) })
@@ -343,14 +386,15 @@ func (j *job) run(ctx context.Context) ([]byte, error) {
 	return j.capture(ctx, session)
 }
 
-// settle waits for the page's load event and then for Settle with no
-// request in flight. A page that never settles is drawn as it stands at
-// three quarters of the job's time.
+// settle waits for the page's load event, or for the page to pass its
+// request cap, and then for Settle with no request in flight. A page that
+// never settles is drawn as it stands at three quarters of the job's time.
 func (j *job) settle(ctx context.Context) error {
 	deadline := time.NewTimer(j.r.Timeout * 3 / 4)
 	defer deadline.Stop()
 	select {
 	case <-j.loaded:
+	case <-j.spent:
 	case <-deadline.C:
 		return nil
 	case err := <-j.failed:
@@ -540,25 +584,9 @@ func (j *job) intercept(session, typ string, main bool) error {
 }
 
 // paused answers one request the page made: from the pinned version, from
-// a listed CDN, or failed. Every paused request gets an answer.
-func (j *job) paused(session string, raw json.RawMessage) {
-	var p struct {
-		ID      string `json:"requestId"`
-		Request struct {
-			URL     string            `json:"url"`
-			Method  string            `json:"method"`
-			Headers map[string]string `json:"headers"`
-		} `json:"request"`
-	}
-	if err := json.Unmarshal(raw, &p); err != nil {
-		return
-	}
+// a listed CDN, or failed. Every admitted request gets an answer.
+func (j *job) paused(session string, p pausedRequest) {
 	u := p.Request.URL
-	defer j.track()()
-	if !j.b.request() {
-		j.failRequest(session, p.ID, u, "cap: requests")
-		return
-	}
 	for k := range p.Request.Headers {
 		if strings.EqualFold(k, "Service-Worker") {
 			j.failRequest(session, p.ID, u, "service worker")

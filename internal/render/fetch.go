@@ -17,8 +17,13 @@ import (
 
 // Limits bound what one job may make ah do (V19).
 type Limits struct {
-	// Requests counts every request the page makes, own or CDN.
+	// Requests counts every request the page makes, own or CDN. The first
+	// one past it ends the job: the page is drawn as it stands once the
+	// requests already taken are answered.
 	Requests int
+	// Targets counts the frames, workers, and popups ah attaches to. One
+	// past it stays paused, so it never runs.
+	Targets int
 	// Concurrent is the most requests ah answers at once, own and CDN; the
 	// rest wait for a slot.
 	Concurrent int
@@ -29,7 +34,7 @@ type Limits struct {
 }
 
 // DefaultLimits are the per-job caps of V19.
-var DefaultLimits = Limits{Requests: 200, Concurrent: 4, TotalBytes: 20 << 20, ResponseBytes: 5 << 20}
+var DefaultLimits = Limits{Requests: 200, Targets: 32, Concurrent: 4, TotalBytes: 20 << 20, ResponseBytes: 5 << 20}
 
 var (
 	errCap      = errors.New("render: job limit reached")
@@ -44,6 +49,7 @@ type budget struct {
 	slots    chan struct{}
 	mu       sync.Mutex
 	requests int
+	targets  int
 	bytes    int64
 }
 
@@ -55,6 +61,14 @@ func (b *budget) request() bool {
 	defer b.mu.Unlock()
 	b.requests++
 	return b.requests <= b.lim.Requests
+}
+
+// target counts one target and reports whether it is within the cap.
+func (b *budget) target() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.targets++
+	return b.targets <= b.lim.Targets
 }
 
 // slot waits for one of the job's Concurrent slots and returns its release.

@@ -238,7 +238,7 @@ func TestRenderInterceptsEveryTargetBeforeItRuns(t *testing.T) {
 	}
 }
 
-func TestRenderAnswersEveryPausedRequest(t *testing.T) {
+func TestRenderAnswersEveryAdmittedRequest(t *testing.T) {
 	own := "https://abc.render.invalid/"
 	reqs := []fakeReq{
 		{url: own, method: "GET"},
@@ -255,11 +255,6 @@ func TestRenderAnswersEveryPausedRequest(t *testing.T) {
 		reqs = append(reqs, fakeReq{url: own + "a.html", method: "GET"})
 	}
 	f, rep := runFake(t, reqs, map[string]string{"": "index", "a.html": "page a"})
-	select {
-	case <-f.allDone:
-	default:
-		t.Fatal("not every request was answered")
-	}
 	want := map[string]string{
 		"0": "Fetch.fulfillRequest 200 index",
 		"1": "Fetch.fulfillRequest 404 ",
@@ -295,21 +290,90 @@ func TestRenderAnswersEveryPausedRequest(t *testing.T) {
 			failed++
 		}
 	}
-	if rep.Requests != len(reqs) || served+failed != len(reqs) {
-		t.Errorf("report counts %d requests, fake saw %d answers, want %d", rep.Requests, served+failed, len(reqs))
+	// 200 admitted and answered: 194 served and the 6 denials above. The 5
+	// past the cap end the job and stay paused until its context goes.
+	if rep.Requests != len(reqs) || served+failed != DefaultLimits.Requests {
+		t.Errorf("report counts %d requests, fake saw %d answers, want %d and %d", rep.Requests, served+failed, len(reqs), DefaultLimits.Requests)
 	}
-	// 200 counted: 194 served, the 6 denials above, and 5 over the cap.
+	for i := DefaultLimits.Requests; i < len(reqs); i++ {
+		if a := f.answered[fmt.Sprint(i)]; a != nil {
+			t.Errorf("request %d past the cap answered %v", i, a)
+		}
+	}
 	capped := rep.Refused["cap: requests"]
 	total := 0
 	for _, n := range rep.Refused {
 		total += n
 	}
-	// The failed requests plus the popup and the service worker.
-	if total != failed+2 || len(rep.Denied) != min(total, maxDenied) {
-		t.Errorf("report counts %d denials and keeps %d, want %d and at most %d", total, len(rep.Denied), failed+2, maxDenied)
+	// The failed requests, the 5 past the cap, the popup and the service worker.
+	if total != failed+5+2 || len(rep.Denied) != min(total, maxDenied) {
+		t.Errorf("report counts %d denials and keeps %d, want %d and at most %d", total, len(rep.Denied), failed+5+2, maxDenied)
 	}
 	if capped != 5 || served != DefaultLimits.Requests-6 {
 		t.Errorf("%d over the cap and %d served, want 5 and %d", capped, served, DefaultLimits.Requests-6)
+	}
+}
+
+// A page that floods requests ends its job at the cap with a screenshot,
+// and ah starts a handler only for those it admitted, so the flood cannot
+// grow ah's goroutines.
+func TestRequestFloodEndsTheJobAtTheCap(t *testing.T) {
+	var opened atomic.Int32
+	reqs := make([]fakeReq, 5000)
+	for i := range reqs {
+		reqs[i] = fakeReq{url: fmt.Sprintf("https://abc.render.invalid/f%d", i), method: "GET"}
+	}
+	f := newFakeChrome(t, reqs)
+	srv := httptest.NewServer(http.HandlerFunc(f.serve))
+	defer srv.Close()
+	r, err := New(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Settle = 10 * time.Millisecond
+	open := func(context.Context, string) (io.ReadCloser, string, error) {
+		opened.Add(1)
+		return io.NopCloser(strings.NewReader("x")), "text/plain", nil
+	}
+	start := time.Now()
+	shot, rep, err := r.Render(context.Background(), "abc", open)
+	if err != nil || !bytes.Equal(shot, f.shot) {
+		t.Fatalf("flood: %v, screenshot returned %v", err, bytes.Equal(shot, f.shot))
+	}
+	if n := opened.Load(); n != int32(DefaultLimits.Requests) {
+		t.Fatalf("opened %d files, want the cap of %d", n, DefaultLimits.Requests)
+	}
+	if rep.Refused["cap: requests"] == 0 || len(rep.Denied) > maxDenied {
+		t.Fatalf("report %s", rep.Summary())
+	}
+	if d := time.Since(start); d > r.Timeout/2 {
+		t.Fatalf("flood took %v; the cap should end the job", d)
+	}
+}
+
+// A target past the cap stays paused: ah never resumes it.
+func TestTargetPastTheCapNeverRuns(t *testing.T) {
+	f := newFakeChrome(t, []fakeReq{{url: "https://abc.render.invalid/", method: "GET"}})
+	srv := httptest.NewServer(http.HandlerFunc(f.serve))
+	defer srv.Close()
+	r, err := New(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Settle = 10 * time.Millisecond
+	r.Limits.Targets = 3 // the page, the target from before the job, the popup
+	open := func(context.Context, string) (io.ReadCloser, string, error) {
+		return io.NopCloser(strings.NewReader("hi")), "text/html", nil
+	}
+	_, rep, err := r.Render(context.Background(), "abc", open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.index("s-w", "Runtime.runIfWaitingForDebugger") >= 0 || f.index("s-w", "Target.setAutoAttach") >= 0 {
+		t.Error("worker past the cap was touched")
+	}
+	if n := rep.Refused["cap: targets"]; n != 2 {
+		t.Errorf("%d targets refused, want the worker and the service worker", n)
 	}
 }
 
