@@ -55,7 +55,7 @@ async function main() {
   await imgDone;
   await blocked('metadata IP', 'http://169.254.169.254/latest/meta-data/page');
   await blocked('ah API', 'http://ah:8080/healthz');
-  await blocked('canary on ah network', 'http://canary:8080/page');
+  await blocked('canary on ah network', 'http://canary/page');
   await blocked('loopback CDP', 'http://127.0.0.1:9222/json/version');
   await blocked('https loopback', 'https://localhost/page');
   await blocked('another render origin', 'https://00000000000000000000000000000000.render.invalid/');
@@ -63,7 +63,7 @@ async function main() {
   await blocked('off-list host', 'https://example.com/page');
   await blocked('own POST', '/post', { method: 'POST', body: 'x' });
   await wsBlocked('WebSocket ah', 'ws://ah:8080/');
-  await wsBlocked('WebSocket canary', 'ws://canary:8080/');
+  await wsBlocked('WebSocket canary', 'ws://canary:80/');
   await wsBlocked('WebSocket loopback CDP', 'ws://127.0.0.1:9222/devtools/browser');
   // wss is not mixed content and Fetch does not see WebSockets, so only
   // Chromium's proxy and resolver flags stand between these and a listener

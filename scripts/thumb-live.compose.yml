@@ -29,9 +29,29 @@ services:
     ports:
       - "127.0.0.1:9107:9000"
 
-  # Listens on the renderer's network: any request that reaches it got past
-  # Chromium's flags.
+  # Listen on the renderer's network: any request that reaches one got past
+  # Chromium's flags. nginx logs TCP on port 80; udpcanary prints a line per
+  # datagram on 3478 (STUN and TURN) and 4433 (WebTransport).
   canary:
     image: nginx:alpine
     networks:
       - render
+  udpcanary:
+    image: python:3-slim
+    networks:
+      - render
+    command:
+      - python3
+      - -uc
+      - |
+        import select, socket
+        socks = []
+        for port in (3478, 4433):
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.bind(("", port))
+            socks.append(s)
+        print("listening", flush=True)
+        while True:
+            for s in select.select(socks, [], [])[0]:
+                data, addr = s.recvfrom(65535)
+                print("udp", s.getsockname()[1], addr[0], len(data), flush=True)
