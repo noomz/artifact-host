@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/noomz/artifact-host/internal/blob"
 	"github.com/noomz/artifact-host/internal/domain"
@@ -97,5 +98,45 @@ func TestSearchAndListPastOnePage(t *testing.T) {
 	}
 	if code := Main([]string{"search", "--kind", "site"}); code != 1 {
 		t.Fatalf("bad kind exit %d", code)
+	}
+}
+
+// ah search waits out a 429 between pages for Retry-After and keeps every
+// item once.
+func TestSearchWaitsOutRateLimit(t *testing.T) {
+	calls := 0
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		switch calls {
+		case 1:
+			fmt.Fprint(w, `{"items":[{"id":"a"}],"next_cursor":"c1"}`)
+		case 2:
+			w.Header().Set("Retry-After", "2")
+			w.WriteHeader(http.StatusTooManyRequests)
+		case 3:
+			w.WriteHeader(http.StatusTooManyRequests)
+		default:
+			if r.URL.Query().Get("cursor") != "c1" {
+				t.Errorf("retry lost the cursor: %s", r.URL.RawQuery)
+			}
+			fmt.Fprint(w, `{"items":[{"id":"b"}]}`)
+		}
+	}))
+	defer ts.Close()
+	var waits []time.Duration
+	old := searchWait
+	searchWait = func(d time.Duration) { waits = append(waits, d) }
+	defer func() { searchWait = old }()
+	t.Setenv("ARTIFACT_HOST_URL", ts.URL)
+	t.Setenv("ARTIFACT_HOST_TOKEN", "tok")
+	out, code := captureStdout(t, func() int { return cmdSearch(nil) })
+	if code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if out != `[{"id":"a"},{"id":"b"}]`+"\n" {
+		t.Fatalf("output %q", out)
+	}
+	if fmt.Sprint(waits) != "[2s 1s]" {
+		t.Fatalf("waits %v, want [2s 1s]", waits)
 	}
 }

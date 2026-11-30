@@ -133,7 +133,9 @@ func seededServer(tb testing.TB) http.Handler {
 		}
 	}
 	seedTree(tb, path)
-	return New(sites.New(db, blob.NewMemory()), "admintok", "http://bench").Handler()
+	s := New(sites.New(db, blob.NewMemory()), "admintok", "http://bench")
+	liftSearchGate(s)
+	return s.Handler()
 }
 
 // timeGets sends b.N GETs of path with headers, checks each with ok, and

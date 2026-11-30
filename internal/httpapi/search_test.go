@@ -17,6 +17,7 @@ import (
 // opens a page without making it findable.
 func TestSearchScopeHTTP(t *testing.T) {
 	s, c := teamClients(t)
+	liftSearchGate(s)
 	ada, bob, carol, dan := c["ada"], c["bob"], c["carol"], c["dan"]
 	node := func(cl apiClient, path, body string) string {
 		t.Helper()

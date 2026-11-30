@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
+	"time"
 )
 
 const searchUsage = "usage: ah search [TEXT] [--tag T]... [--kind project|folder|artifact|file] [--in NODE]"
@@ -37,7 +39,7 @@ func cmdSearch(args []string) int {
 		}
 	}
 	items := []json.RawMessage{}
-	for {
+	for refused := 0; ; {
 		req, err := c.request(http.MethodGet, "/v1/search?"+q.Encode(), nil)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -50,6 +52,12 @@ func cmdSearch(args []string) int {
 		}
 		b, _ := io.ReadAll(res.Body)
 		res.Body.Close()
+		if res.StatusCode == http.StatusTooManyRequests && refused < searchMaxRefused {
+			refused++
+			searchWait(retryAfter(res.Header.Get("Retry-After")))
+			continue
+		}
+		refused = 0
 		if res.StatusCode >= 300 {
 			fmt.Fprintf(os.Stderr, "%s\n%s\n", res.Status, b)
 			return 1
@@ -75,4 +83,21 @@ func cmdSearch(args []string) int {
 	}
 	fmt.Println(string(out))
 	return 0
+}
+
+// The server limits each caller's search rate, so a search longer than a
+// burst of pages waits for Retry-After between pages. searchMaxRefused
+// bounds the waits in a row before giving up.
+const searchMaxRefused = 30
+
+var searchWait = time.Sleep
+
+// retryAfter reads a Retry-After in seconds: 1 s when absent or unreadable,
+// at most 10 s.
+func retryAfter(v string) time.Duration {
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 {
+		n = 1
+	}
+	return time.Duration(min(n, 10)) * time.Second
 }

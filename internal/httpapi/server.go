@@ -32,6 +32,7 @@ type Server struct {
 	sessions      *sessionStore
 	logins        *loginLimit
 	grantLogins   *loginLimit
+	searches      *searchGate
 }
 
 func New(h *sites.Host, admin, baseURL string) *Server {
@@ -45,6 +46,7 @@ func New(h *sites.Host, admin, baseURL string) *Server {
 		sessions:    newSessionStore(),
 		logins:      newLoginLimit(),
 		grantLogins: newLoginLimit(),
+		searches:    newSearchGate(),
 	}
 }
 

@@ -24,13 +24,25 @@ type searchPage struct {
 }
 
 // search serves GET /v1/search (I.search). An artifact or file result
-// carries its URL; a file's ID is its artifact's.
+// carries its URL; a file's ID is its artifact's. Each caller passes the
+// search gate first.
 func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	actor, err := s.principal(r)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
+	key := "user:" + string(actor.User)
+	if actor.Admin {
+		key = "admin"
+	}
+	release, ok := s.searches.acquire(key)
+	if !ok {
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "Too many searches. Try again shortly.", http.StatusTooManyRequests)
+		return
+	}
+	defer release()
 	q := r.URL.Query()
 	items, next, err := s.Host.Search(r.Context(), actor, sites.SearchIn{
 		Q: q.Get("q"), Tags: q["tag"], Kind: q.Get("kind"), In: domain.NodeID(q.Get("in")), Cursor: q.Get("cursor"),
