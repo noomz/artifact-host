@@ -174,7 +174,9 @@ func (d *DataDB) write(ctx context.Context, site domain.SiteID, c domain.Collect
 			string(ids)).Scan(&data); err != nil {
 			return domain.Written{}, err
 		}
-		if usage := quota.Main + data; usage-oldBytes+newBytes > quota.Limit {
+		// A write that does not grow the doc is always admitted, so an owner
+		// already over the limit can still shrink data.
+		if usage := quota.Main + data; newBytes > oldBytes && usage-oldBytes+newBytes > quota.Limit {
 			return domain.Written{}, &domain.QuotaError{Usage: usage, Limit: quota.Limit}
 		}
 	}

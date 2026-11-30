@@ -312,6 +312,15 @@ func TestDataQuotaAtBoundary(t *testing.T) {
 	if _, err := h.Publish(ctx, ada, PublishIn{Site: site, Files: html()}); !isQuotaErr(err) {
 		t.Fatalf("publish with data filling the quota: %v, want QuotaError", err)
 	}
+	// An owner over the limit can still shrink a doc, but not grow it.
+	setQuota(t, h, me, pageSize+room/8)
+	if w, err = h.PutDoc(ctx, site, notes, a, domain.ExpectRev(w.Rev), fill(room/4)); err != nil {
+		t.Fatalf("shrink while over the limit: %v", err)
+	}
+	if _, err := h.PutDoc(ctx, site, notes, a, domain.ExpectRev(w.Rev), fill(room)); !errors.As(err, &qe) {
+		t.Fatalf("grow past the limit: %v, want QuotaError", err)
+	}
+	setQuota(t, h, me, pageSize+room)
 	if _, err := h.DeleteDoc(ctx, site, notes, a, w.Rev); err != nil {
 		t.Fatal(err)
 	}
