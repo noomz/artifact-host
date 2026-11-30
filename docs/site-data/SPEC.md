@@ -53,12 +53,12 @@ Why a CSRF guard although cookie is `__Host-`, `SameSite=Lax`: every content hos
 
 | id | status | task | cites |
 |---|---|---|---|
-| T1 | . | Schema: main DB `sites.data` on/off (migration id 70). Data DB `site-data.db` with own migration list from 1: `data_docs` (site, collection, id, rev, seq, body, bytes, updated_at, deleted), per-site seq and byte totals | V4,V6,V12 |
+| T1 | . | Schema: main DB `sites.data` on/off (migration id 70). Data DB `site-data.db` with own migration list from 1: `data_docs` (site, collection, id, rev, seq, body, bytes, updated_at, deleted), per-site seq and byte totals. `install-proxy-a.sh` backs up `site-data.db*` with main DB | V4,V6,V12 |
 | T2 | . | Domain + meta: CAS writes, feed, tombstone purge, orphan sweep, per-owner quota lock shared with version admission, usage incl. data | V4,V5,V7,V11 |
 | T3 | . | Content-host `/__ah/data` routes, CSRF guard, rate limits, headers | V1,V2,V3,V8,V10,I.data |
 | T4 | . | Owner API, CLI `ah data`, `--data` on publish, /admin column + clear | I.dataowner,I.cli,I.admin |
 | T5 | . | Lifecycle: delete, move, visibility→public, password/link revoke | V1,V2,V11 |
-| T6 | . | Deploy: `install-proxy-a.sh` backs up `site-data.db*` with main DB; docs (README, skill, fetch snippet), demo transcript page, live check on proxy-a (user go) | V13,I.js |
+| T6 | . | Docs (README, skill, fetch snippet), demo transcript page, live check on proxy-a (user go) | V13,I.js |
 
 ## §B
 

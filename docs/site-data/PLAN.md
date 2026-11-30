@@ -1,0 +1,84 @@
+# Plan: site data
+
+Spec: `docs/site-data/SPEC.md`. Each PR is one §T row. Written 2026-11-30.
+
+## What changes
+
+A protected site whose owner turns data on gets shared JSON documents at `/__ah/data` on its content host. Everyone who may view the page may read and write them. Bodies live in a second SQLite file, `site-data.db`. Writes are compare-and-set, every write gets a per-site `seq`, and pages poll `?since=SEQ`. Bytes count toward the owner's quota.
+
+## Landing order and dependencies
+
+| PR | §T | depends on | branches from |
+|---|---|---|---|
+| D1 schema, both DB files | T1 | none | feat/site-data |
+| D2 data layer + quota | T2 | D1 | D1 |
+| D3 content-host routes | T3 | D2 | D2 |
+| D4 owner API, CLI, admin | T4 | D3 | D3 |
+| D5 lifecycle | T5 | D2 | D2, rebased on D3 |
+| D6 docs, demo, live | T6 | D4, D5 | feat/site-data after all |
+
+D3 and D5 run in parallel after D2. D4 waits for D3 because `/v1/sites/{id}/data/{c}` reuses the D3 doc handlers.
+
+Shared writes: D1 owns migration 70 in `internal/meta/migrate.go` and the data-DB migration list. Later PRs that need a main-DB step take 71+, and a data-DB step takes the next number in the data list. D2 and D5 both touch `internal/sites/host.go` (quota admission, delete, move). After any rebase that touches it, run `go test ./internal/sites/ -run Lifecycle`.
+
+Every PR: `go test -p 2 -race -count=1 -timeout 300s ./...` passes, `go vet ./...` is clean, and the lead reviews it before merging into feat/site-data.
+
+## D1 schema, both DB files (T1)
+
+- [ ] Depends: none
+- [ ] Files: `internal/meta/migrate.go`, `internal/meta/sqlite.go`, new `internal/meta/datadb.go`, `internal/domain` (site data flag), `internal/cli/cli.go` (open data DB in `serve`), `deploy/install-proxy-a.sh`, tests
+- [ ] Change: main migration 70 adds `sites.data` (off by default) and `domain.Site` reads it. `meta.OpenData(path)` opens `site-data.db` with its own connection, `_txlock=immediate`, foreign keys, and its own migration list (step 1: `data_docs` keyed (site_id, collection, id) with rev, seq, body, bytes, updated_at, deleted; `data_sites` per-site next seq, live bytes, live doc count; indexes (site_id, collection, id) and (site_id, seq)). `ah serve` takes `--data-sqlite` / `ARTIFACT_HOST_DATA_SQLITE`, default `site-data.db` beside the main DB path, and closes it on shutdown. Install script backs up `site-data.db*` with `artifact-host.db*`.
+- [ ] Result: a copy of the prod main DB opens, records 70, every site reads data off; a fresh `site-data.db` is created and migrated; a second start is a no-op
+- [ ] Unit: fresh and pre-70 fixture main DB; data DB fresh, reopen, unknown-step refusal; schema constraints (id and collection checks if done in SQL)
+- [ ] Live: run new binary against a copy of the proxy-a DB backup; `sqlite3 .dump` of user tables identical apart from the new column
+- [ ] Perf: n/a
+
+## D2 data layer + quota (T2)
+
+- [ ] Depends: D1
+- [ ] Files: `internal/domain/data.go`, `internal/meta/datadb.go`, `internal/meta/quota.go`, `internal/meta/versions.go`, `internal/sites/data.go`, `internal/sites/locks.go`, `internal/sites/reconcile.go`
+- [ ] Change: typed ids (collection, doc id, rev, seq) parsed at the boundary; CAS put/create/delete in one data-DB transaction that bumps seq and per-site totals; list and feed pages; 410 when `since` is older than the oldest kept tombstone; per-owner in-process lock held by version admission and data writes; owner usage adds data bytes; reconciler purges tombstones after 30 days and removes rows of sites missing from the main DB
+- [ ] Result: owner usage equals S3 version bytes plus `SUM(bytes)` of live docs of their sites
+- [ ] Unit: two writers with the same rev give one 409; feed under concurrent writes misses nothing; 1 MiB and 10,000-doc and 64-collection boundaries; quota at the boundary with a publish and a data write racing; tombstone purge then old `since` gives 410; orphan sweep
+- [ ] Live: n/a (no routes yet)
+- [ ] Perf: CAS put p50 on a site with 10,000 docs; feed page of 500 from the index (EXPLAIN shows index use)
+
+## D3 content-host routes (T3)
+
+- [ ] Depends: D2
+- [ ] Files: `internal/httpapi/data.go`, `internal/httpapi/content.go`, `internal/httpapi/datagate.go` (rate limits), tests
+- [ ] Change: I.data routes; V1 404 rules through `domain.Access` / `EffectivePublic`; V3 header and exact-Origin check before any write; V8 limits; V10 headers; body read capped before parse
+- [ ] Result: two browser tabs on a password-protected site see each other's edits by polling
+- [ ] Unit: V13 access matrix, CSRF set (no header, wrong Origin, sibling content origin, OPTIONS gets no CORS headers), renderer origin 404, 413/429 paths
+- [ ] Live: local stack, password site, curl script runs every route and every error code
+- [ ] Perf: `/s/` read p95 with data writers running vs without
+
+## D4 owner API, CLI, admin (T4)
+
+- [ ] Depends: D3
+- [ ] Files: `internal/httpapi/data.go`, `internal/httpapi/server.go`, `internal/httpapi/admin.go`, `internal/cli/data.go`, `internal/cli/cli.go`
+- [ ] Change: I.dataowner, I.cli, I.admin; `PATCH /v1/sites/{id}` accepts `data`; `ah publish --data on`
+- [ ] Result: `ah data on`, write from a page, `ah data export` returns the doc, `ah data clear` frees quota
+- [ ] Unit: owner, team writer, team reader, outsider on every owner route; export streams NDJSON past one page; admin clear needs CSRF
+- [ ] Live: CLI against local stack end to end
+- [ ] Perf: n/a
+
+## D5 lifecycle (T5)
+
+- [ ] Depends: D2
+- [ ] Files: `internal/sites/host.go`, `internal/sites/tree.go`, `internal/sites/data.go`, tests
+- [ ] Change: site delete clears data after the main delete; cross-owner move admits data bytes under the new owner first or refuses; visibility to public, password change, link revoke cut access on the next request (no data deleted)
+- [ ] Result: no rows for deleted sites after a restart that interrupted a delete
+- [ ] Unit: kill between main delete and data delete then reconcile; move over quota refused with nothing changed; revoke mid-poll gives 404 on the next request
+- [ ] Live: delete and move on local stack, row counts checked in both files
+- [ ] Perf: n/a
+
+## D6 docs, demo, live (T6)
+
+- [ ] Depends: D4, D5
+- [ ] Files: `README.md`, `skill/`, `testdata/` or `docs/site-data/demo/` (transcript page), `docs/site-data/SPEC.md`
+- [ ] Change: README and skill sections with the fetch snippet; demo transcript page; spec marked as built
+- [ ] Result: on proxy-a, two friends behind one password edit one transcript
+- [ ] Unit: n/a
+- [ ] Live: deploy (user go), HTTPS check with a throwaway user, cleanup through admin; confirm backup dir holds `site-data.db`
+- [ ] Perf: n/a
