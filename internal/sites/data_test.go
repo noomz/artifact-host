@@ -448,9 +448,7 @@ func TestDataOrphanSweep(t *testing.T) {
 		if _, err := h.CreateDoc(ctx, s, notes, docBody(t, "1")); err != nil {
 			t.Fatal(err)
 		}
-		if err := h.DeleteSite(ctx, s); err != nil {
-			t.Fatal(err)
-		}
+		crashAfterMainDelete(t, h, s)
 		gone = append(gone, s)
 	}
 	withData := func() int {

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"io"
+	"log"
 	"mime"
 	"path"
 	"strings"
@@ -281,7 +282,23 @@ func (h *Host) DeleteSite(ctx context.Context, id domain.SiteID) error {
 	if err := h.Blob.DeletePrefix(ctx, string(id)+"/"); err != nil {
 		return err
 	}
-	return h.Meta.DeleteSite(ctx, id)
+	// The owner's lock waits out a data write in flight and holds off the
+	// next until the main-DB delete, after which a write finds no site
+	// (site-data V11).
+	_, unlockOwner, err := h.lockSiteOwner(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer unlockOwner()
+	if err := h.Meta.DeleteSite(ctx, id); err != nil {
+		return err
+	}
+	// The site is gone, so the reconciler's sweep finishes a drop that
+	// fails here.
+	if err := h.Data.DropSite(ctx, id, dropChunk); err != nil {
+		log.Printf("drop data of deleted site %s: %v", id, err)
+	}
+	return nil
 }
 
 func objectKey(site domain.SiteID, ver domain.VersionID, p string) string {

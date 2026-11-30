@@ -65,13 +65,13 @@ Every PR: `go test -p 2 -race -count=1 -timeout 300s ./...` passes, `go vet ./..
 
 ## D5 lifecycle (T5)
 
-- [ ] Depends: D2
-- [ ] Files: `internal/sites/host.go`, `internal/sites/tree.go`, `internal/sites/data.go`, tests
-- [ ] Change: site delete clears data after the main delete; any path that changes a site's owner admits data bytes under the new owner first or refuses (if none exists, test that it stays refused). Access cut on revoke or public is tested in D3.
-- [ ] Result: no rows for deleted sites after a restart that interrupted a delete
-- [ ] Unit: kill between main delete and data delete then reconcile; write racing a delete leaves no rows after reconcile; owner change over quota refused with nothing changed
-- [ ] Live: delete and move on local stack, row counts checked in both files
-- [ ] Perf: n/a
+- [x] Depends: D2
+- [x] Files: `internal/sites/host.go`, `internal/sites/tree.go`, `internal/sites/data.go`, tests
+- [x] Change: site delete clears data after the main delete; any path that changes a site's owner admits data bytes under the new owner first or refuses (if none exists, test that it stays refused). Access cut on revoke or public is tested in D3.
+- [x] Result: no rows for deleted sites after a restart that interrupted a delete
+- [x] Unit: kill between main delete and data delete then reconcile; write racing a delete leaves no rows after reconcile; owner change over quota refused with nothing changed
+- [x] Live: delete and move on local stack, row counts checked in both files
+- [x] Perf: n/a
 
 ## D6 docs, demo, live (T6)
 
