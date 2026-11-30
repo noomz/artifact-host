@@ -49,6 +49,104 @@ Public sites and sites with a grant are served from their own host, `https://SIT
 
 The password is never a flag value, and neither the password nor the link token is stored or logged in plain text. Only the site owner can set grants. Team members cannot. Password attempts are limited to 5 failures per 15 minutes per site and IP. The IP is the peer address, or the last `X-Forwarded-For` entry when the peer is listed in `ARTIFACT_HOST_TRUSTED_PROXIES` (CIDRs or IPs, comma-separated). Empty means `X-Forwarded-For` is ignored. `deploy/docker-compose.yml` pins its networks and trusts only the default network's gateway, which is where nginx's requests come from.
 
+## Site data
+
+A page on an `owner` or `team` site can keep JSON documents that everyone who may view the page can read and change. For example, friends who share one password can keep a transcript together on one page. The documents belong to the site, not to a version. A republish keeps them, and deleting the site deletes them.
+
+Data works only when all of these are true:
+
+- The site is `owner` or `team`, and no project or folder above it makes it public. A public site never serves data, even with data on.
+- The owner turned data on for the site. It is off by default.
+- The caller may view the page now. On the content host, that is a password or link session. On `/v1`, that is a bearer token of the owner or a team member. Access is checked on every request, so a password change or a link revoke ends data access on the next request.
+
+Viewers have no accounts. Everyone with the password reads and writes the same documents.
+
+```bash
+ah publish --visibility owner --data on ./site   # also works with --site SITE_ID
+ah data on SITE_ID
+ah data status SITE_ID                           # data, docs, bytes, collections
+ah data export SITE_ID --collection lines > lines.ndjson
+ah data clear SITE_ID                            # add --collection C to clear one collection
+ah data off SITE_ID                              # pages get 404; documents stay until you clear them
+```
+
+Status, export, and clear work whether data is on or off. The site list in `/admin` shows each site's data switch and bytes, and admin can clear a site's data.
+
+### Limits
+
+- A document is valid JSON of at most 1 MiB.
+- A document id is 1 to 128 characters from `A-Z a-z 0-9 . _ -`. A collection name is 1 to 64 characters from `a-z 0-9 _ -`, and `export` is reserved.
+- A site holds at most 10,000 live documents in at most 64 collections.
+- Document bytes count toward the owner's quota, the same as site versions (`ah quota`). A write that would go over the limit fails with 413 `quota_exceeded` and stores nothing. A write that makes a document smaller always succeeds.
+- Each viewer may make 10 reads a second after a burst of 30, and 2 writes a second after a burst of 20. A site takes at most 20 writes a second in total. Past that the server answers 429 with `Retry-After`.
+- A deleted document leaves a tombstone for 30 days, so pollers see the delete.
+
+### Use data from a page
+
+The page calls its own content host at `/__ah/data/COLLECTION`. Every request needs the header `X-AH-Data: 1`, which you set by hand. Writes also need `Content-Type: application/json`. The server refuses a write whose `Origin` is not the site's own content host. A same-origin `fetch` sends `Origin` by itself. ah sends no CORS headers, so a page on another site cannot call these routes. The content CSP allows `connect-src 'self'` only, so the page cannot send the documents to another host.
+
+| Request | Answer |
+| --- | --- |
+| `GET /__ah/data/C` | 200 `{items:[{id,rev,bytes,updated_at}], next_cursor}`, 200 items a page in id order; pass `?cursor=` for the next page |
+| `GET /__ah/data/C?since=SEQ` | 200 `{changes:[{id,rev,deleted,seq}], seq}`, oldest first, at most 500; `since=0` gives every live document and the kept tombstones |
+| `GET /__ah/data/C/ID` | 200 with the document, `ETag: "REV"` |
+| `PUT /__ah/data/C/ID` with `If-None-Match: *` | 201 `{id,rev,seq}`; creates the document |
+| `PUT /__ah/data/C/ID` with `If-Match: "REV"` | 200 `{id,rev,seq}`; replaces the document |
+| `POST /__ah/data/C` | 201 `{id,rev,seq}`; creates a document with an id the server picks |
+| `DELETE /__ah/data/C/ID` with `If-Match: "REV"` | 200 `{id,rev,seq}`; leaves a tombstone |
+
+Revs in lists, feeds, and write replies are bare strings. Put them in double quotes for `If-Match`, the same form as the `ETag`. A write is never last-write-wins:
+
+- 409 `{"error":"conflict","current":{id,rev,body}}`: someone wrote the document after you read it, or a create found the id taken. Apply your change to `current.body` and send it with `If-Match: "current.rev"`, or show both versions and let the user choose.
+- 410 `{"error":"resync"}` on a poll: the owner cleared data, or tombstones newer than your `seq` were purged. Drop your local copy and load again from `since=0`.
+- 404: data is off, the site is public, your access ended, or the document does not exist. The server gives the same answer for all four.
+- 413 `too_large`, `data_limit`, or `quota_exceeded`. 428 when a write has neither `If-Match` nor `If-None-Match: *`. 429 with `Retry-After`.
+
+```js
+const API = "/__ah/data/notes";
+
+async function call(method, path, body, headers = {}) {
+	const h = { "X-AH-Data": "1", ...headers };
+	if (body !== undefined) h["Content-Type"] = "application/json";
+	const r = await fetch(API + path, { method, headers: h, cache: "no-store", body: body === undefined ? undefined : JSON.stringify(body) });
+	const data = await r.json().catch(() => null);
+	if (!r.ok) throw Object.assign(new Error(data?.error ?? r.status), { status: r.status, data, retryAfter: r.headers.get("Retry-After") });
+	return { data, etag: r.headers.get("ETag") };
+}
+
+const { data: list } = await call("GET", "");                 // {items, next_cursor}
+await call("PUT", "/n1", { text: "hello" }, { "If-None-Match": "*" }); // create; 409 if n1 exists
+const { data: note, etag } = await call("GET", "/n1");         // etag is "REV" with its quotes
+
+try {
+	await call("PUT", "/n1", { ...note, text: "edited" }, { "If-Match": etag });
+} catch (e) {
+	if (e.status !== 409) throw e;
+	const cur = e.data.current; // what is stored now: {id, rev, body}
+	await call("PUT", "/n1", { ...cur.body, text: "edited" }, { "If-Match": `"${cur.rev}"` });
+}
+
+let seq = 0;
+for (;;) {
+	try {
+		const { data: page } = await call("GET", `?since=${seq}`);
+		for (const c of page.changes) {
+			// c.deleted: drop c.id. Otherwise GET /c.id, unless you already hold c.rev.
+		}
+		seq = page.seq;
+		if (page.changes.length === 500) continue; // more changes waiting
+	} catch (e) {
+		if (e.status === 410) { seq = 0; continue; } // drop local copies first
+		if (e.status === 429) await new Promise(r => setTimeout(r, 1000 * Number(e.retryAfter ?? 1)));
+	}
+	await new Promise(r => setTimeout(r, 2000));
+}
+```
+
+`docs/site-data/demo/index.html` is a complete page: a shared transcript where each line is one document. It polls every 2 seconds, keeps a line you are editing out of the poll, and on 409 asks which version to keep. `scripts/data-browser-demo.sh OUT_DIR` publishes it on a local stack and drives it in two Chromium contexts. It needs Docker and Python Playwright.
+
+Scripts and agents use the same document routes with a bearer token at `/v1/sites/SITE_ID/data/C/...`, with no `X-AH-Data` header. Reads need view access. Writes need a writer, and a team reader gets 403.
+
 ## Projects and folders
 
 Every site is an artifact inside a project, optionally inside folders. A project belongs to one user or one team. Folders nest at most 5 deep. Each user has a `Default` project. It holds new sites published without `--project`, and you cannot rename or delete it. Upgrading puts every existing site in its owner's `Default` project, with the same id, URL, visibility, and grants.
@@ -134,6 +232,7 @@ The `thumbnails` setting is `on`, `off`, or `inherit` on any project, folder, or
 | `ARTIFACT_HOST_KEEP_VERSIONS` | Versions kept per site, at least 1. Default 5. |
 | `ARTIFACT_HOST_PRUNE` | `on` deletes versions past `KEEP_VERSIONS`. Default `off`. |
 | `ARTIFACT_HOST_RENDERER_URL` | Chromium DevTools URL of the renderer sidecar, like `http://renderer:9222`. Empty turns thumbnails off. |
+| `ARTIFACT_HOST_DATA_SQLITE` | Path of the site data DB. Default `site-data.db` beside the main DB (`--sqlite`). |
 | `ARTIFACT_HOST_TRUSTED_PROXIES` | CIDRs or IPs whose `X-Forwarded-For` is read. Empty ignores the header. A bad entry stops `serve` with exit 2. |
 
 ## API
@@ -145,7 +244,7 @@ The `thumbnails` setting is `on`, `off`, or `inherit` on any project, folder, or
 | `POST` | `/v1/teams/{id}/members` | admin, JSON `{"user_id"}` |
 | `POST` | `/v1/sites` | user token, tar body, headers `Visibility`, optional `Site-Id`, `Team-Id`, `Site-Name` (URL query-encoded UTF-8), `Project-Id`, `Folder-Id`, `Thumbnails` (`on` or `off`); 413 over quota |
 | `GET` | `/v1/sites` | user token; optional query `name`, `visibility`, `scope` (`all`, `owned`, `team`); items carry `thumbnail_url` when you can open the thumbnail |
-| `PATCH` | `/v1/sites/{id}` | writer, JSON with any of `name` (empty clears), `parent_id`, `visibility`, `team_id`, `thumbnails`; 204 |
+| `PATCH` | `/v1/sites/{id}` | writer, JSON with any of `name` (empty clears), `parent_id`, `visibility`, `team_id`, `thumbnails`, `data` (`on` or `off`); 204 |
 | `DELETE` | `/v1/sites/{id}` | writer |
 | `GET` | `/v1/sites/{id}/thumbnail` | user token that can read the site (grants do not count); PNG, `Cache-Control: private, no-store` |
 | `PUT`, `DELETE` | `/v1/sites/{id}/file-tags/{tag}?path=P` | writer; returns `{"tags"}` |
@@ -167,9 +266,14 @@ The `thumbnails` setting is `on`, `off`, or `inherit` on any project, folder, or
 | `POST` | `/v1/sites/{id}/links` | owner, JSON `{"label","expires_in"}`, `expires_in` like `7d` or `12h` (default `7d`); URL returned once |
 | `DELETE` | `/v1/sites/{id}/links/{link_id}` | owner |
 | `GET` | `/v1/sites/{id}/access` | owner; `has_password`, link metadata, `content_url` |
+| `GET` | `/v1/sites/{id}/data` | writer; `data`, `docs`, `bytes`, `collections` |
+| `GET` | `/v1/sites/{id}/data/export` | writer; NDJSON of live documents, optional `?collection=` |
+| `DELETE` | `/v1/sites/{id}/data` | writer; clears data, optional `?collection=`; returns the status |
+| `GET`, `PUT`, `POST`, `DELETE` | `/v1/sites/{id}/data/{c}/...` | user token; the content-host document routes, read needs view access, write needs a writer |
 | `GET` | `/s/{id}/...` | ACL on the site; anonymous on a public or granted site gets 302 to the content host |
 | `GET` | `https://{id}.u.artifacts.noomz.space/...` | content host: anyone on a public site, password or link session otherwise |
 | `GET`, `POST` | `/__ah/login`, `/__ah/link/{token}` | content host only; viewer forms |
+| `GET`, `PUT`, `POST`, `DELETE` | `/__ah/data/{c}/...` | content host only; site data, see Site data |
 | `GET` | `/admin/thumbs/{id}` | admin session |
 
 "Writer" is the project owner user, a member of the owning team, or admin.
@@ -181,7 +285,7 @@ Production on proxy-a is `https://artifacts.noomz.space`, with content hosts und
 1. `deploy/setup-wildcard-cert.sh` (once, safe to re-run): the IAM user `artifact-host-certbot` may change only the `_acme-challenge.u.artifacts.noomz.space` TXT record. Its key goes in `/root/.aws/credentials` on the host, never in the app's `.env`. The script also issues the `*.u.artifacts.noomz.space` cert through `certbot-dns-route53` (it renews and reloads nginx by itself) and sets the wildcard A record in Route 53.
 2. `deploy/bootstrap-proxy-a.sh` (first install) or `deploy/rebuild-proxy-a.sh` (push HEAD first). Both run `deploy/install-proxy-a.sh` on the host. That script stops if the wildcard cert is missing, then installs `nginx-http.conf` for the main host and `nginx-content.conf` for content hosts. It ends by checking `/healthz` and a 404 from an unknown content host.
 
-The first deploy of the hierarchy release pins the compose networks to `172.28.70.0/24` and `172.28.71.0/24`. Before it, check that nginx on proxy-a reaches `ah` from `172.28.70.1`, then run `docker compose down` once (no `-v`) on the host so the new subnets apply. The install script copies `artifact-host.db*` to `/opt/artifact-host/backups/<UTC time>/` before it starts the new container.
+The first deploy of the hierarchy release pins the compose networks to `172.28.70.0/24` and `172.28.71.0/24`. Before it, check that nginx on proxy-a reaches `ah` from `172.28.70.1`, then run `docker compose down` once (no `-v`) on the host so the new subnets apply. The install script copies `artifact-host.db*` and `site-data.db*` to `/opt/artifact-host/backups/<UTC time>/` before it starts the new container.
 
 `nginx-content.conf` turns off access and error logs for `/__ah/link/`, and turns off logging on the plain-HTTP redirect, since those paths hold link tokens. `go test ./deploy` checks this and that all deploy files name the same content domain.
 

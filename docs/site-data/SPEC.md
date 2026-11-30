@@ -58,7 +58,7 @@ Why a CSRF guard although cookie is `__Host-`, `SameSite=Lax`: every content hos
 | T3 | x | Content-host `/__ah/data` routes, CSRF guard, rate limits, headers | V1,V2,V3,V8,V10,I.data |
 | T4 | x | Owner API, CLI `ah data`, `--data` on publish, /admin column + clear | I.dataowner,I.cli,I.admin |
 | T5 | x | Lifecycle: delete, move, visibility→public, password/link revoke | V1,V2,V11 |
-| T6 | . | Docs (README, skill, fetch snippet), demo transcript page, live check on proxy-a (user go) | V13,I.js |
+| T6 | x | Docs (README, skill, fetch snippet), demo transcript page, real-browser two-tab proof on a local stack (`scripts/data-browser-demo.sh`). Live check on proxy-a waits for the user's go | V13,I.js |
 
 ## §B
 

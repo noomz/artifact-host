@@ -1,6 +1,6 @@
 ---
 name: artifact-host
-description: Publish a static HTML site to self-hosted artifact-host. Use when the user wants to share an agent-made page, dashboard, HTML export, or OpenDesign project as a public, owner-only, or team URL, or share a private page by password or share link with people who have no account.
+description: Publish a static HTML site to self-hosted artifact-host. Use when the user wants to share an agent-made page, dashboard, HTML export, or OpenDesign project as a public, owner-only, or team URL, share a private page by password or share link with people who have no account, or build a protected page whose viewers save shared data (transcripts, lists, notes).
 ---
 
 # Publish to artifact-host
@@ -50,9 +50,39 @@ Only for `owner` or `team` sites, and only the site owner's token can do it. Pub
 
 If the server says passwords and share links need `ARTIFACT_HOST_CONTENT_DOMAIN`, the feature is off on that host. Tell the user. Do not fall back to making the site public.
 
+## Pages that save shared data
+
+Use this when viewers of a protected page should save something together, like a shared transcript, list, or notes. The page has no other backend, and its CSP blocks calls to any other host.
+
+1. The site must be `owner` or `team` with a password or link, never public. A public site never serves data.
+2. Turn data on: `ah publish --visibility owner --data on ./DIR`, or `ah data on SITE_ID` for an existing site.
+3. In the page, call `/__ah/data/COLLECTION` on its own host with header `X-AH-Data: 1`, and `Content-Type: application/json` on writes. Collection names are `a-z 0-9 _ -`. Document ids are `A-Z a-z 0-9 . _ -`. Each document is JSON of at most 1 MiB.
+
+```js
+const call = async (method, path, body, headers = {}) => {
+	const h = { "X-AH-Data": "1", ...headers };
+	if (body !== undefined) h["Content-Type"] = "application/json";
+	const r = await fetch("/__ah/data/notes" + path, { method, headers: h, cache: "no-store", body: body === undefined ? undefined : JSON.stringify(body) });
+	const data = await r.json().catch(() => null);
+	if (!r.ok) throw Object.assign(new Error(data?.error ?? r.status), { status: r.status, data });
+	return { data, etag: r.headers.get("ETag") };
+};
+await call("PUT", "/n1", { text: "hi" }, { "If-None-Match": "*" });  // create
+const { data, etag } = await call("GET", "/n1");
+await call("PUT", "/n1", { ...data, text: "edited" }, { "If-Match": etag }); // replace if unchanged
+const { data: feed } = await call("GET", "?since=0");                 // {changes:[{id,rev,deleted,seq}], seq}
+```
+
+4. Poll `?since=SEQ` every 2 seconds with the last `seq`, and fetch each changed id whose rev you do not hold. Revs in feeds and write replies are bare. Quote them for `If-Match`.
+5. Handle the answers. 409 has `current: {id, rev, body}`. Apply the user's change to `current.body` and retry with `If-Match: "current.rev"`, or show both versions. Do not overwrite blindly. 410 means drop local state and load again from `since=0`. 404 means data is off or access ended, so show an error. 429 means wait `Retry-After` seconds.
+6. Do not overwrite a field the user is editing when a poll brings a newer version. Keep the user's text and let the save get the 409.
+
+The repo's `docs/site-data/demo/index.html` is a complete example. Bytes count toward the owner's quota, and 413 `quota_exceeded` means the owner is out of space. Tell the user. `ah data status SITE_ID` shows usage, `ah data export SITE_ID` saves the documents, and `ah data clear SITE_ID` deletes them. Clear only when the user asks.
+
 ## Do not
 
 - Do not upload `.git` or secrets.
 - Do not claim the page is private if visibility is `public`. Do not claim it is public if a project or folder above it is restricted.
 - Do not make a site `public` to share it with someone who lacks an account. Use a password or link.
+- Do not make a site `public` to use site data. Data works only on protected sites.
 - Do not use the vendor artifact share button as a substitute when the user asked for artifact-host.
