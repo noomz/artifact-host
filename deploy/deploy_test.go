@@ -171,3 +171,125 @@ func TestContentDomainMatchesAcrossDeployFiles(t *testing.T) {
 		}
 	}
 }
+
+// yamlBlock returns the lines indented under the line equal to key (with its
+// indentation), up to the next line indented as far or less. Compose here
+// has no multi-line strings, so indentation is enough.
+func yamlBlock(t *testing.T, text, key string) string {
+	t.Helper()
+	lines := strings.Split(text, "\n")
+	for i, l := range lines {
+		if strings.TrimRight(l, " ") != key {
+			continue
+		}
+		indent := len(l) - len(strings.TrimLeft(l, " "))
+		var out []string
+		for _, m := range lines[i+1:] {
+			if strings.TrimSpace(m) != "" && !strings.HasPrefix(strings.TrimSpace(m), "#") && len(m)-len(strings.TrimLeft(m, " ")) <= indent {
+				break
+			}
+			out = append(out, m)
+		}
+		return strings.Join(out, "\n")
+	}
+	t.Fatalf("no %q in compose", key)
+	return ""
+}
+
+// yamlKeys lists the keys directly under a block, at its first indentation.
+func yamlKeys(block string) []string {
+	var keys []string
+	indent := -1
+	for _, l := range strings.Split(block, "\n") {
+		s := strings.TrimSpace(l)
+		if s == "" || strings.HasPrefix(s, "#") {
+			continue
+		}
+		n := len(l) - len(strings.TrimLeft(l, " "))
+		if indent < 0 {
+			indent = n
+		}
+		if n == indent {
+			keys = append(keys, strings.SplitN(s, ":", 2)[0])
+		}
+	}
+	return keys
+}
+
+func yamlList(block string) []string {
+	var out []string
+	for _, l := range strings.Split(block, "\n") {
+		if s := strings.TrimSpace(l); strings.HasPrefix(s, "- ") {
+			out = append(out, strings.TrimPrefix(s, "- "))
+		}
+	}
+	return out
+}
+
+// V19: the renderer sidecar holds nothing worth stealing and reaches only
+// ah. Its keys are an allowlist, so env_file, environment, volumes, ports,
+// privileged, network_mode, or a socket mount fail here.
+func TestRendererSidecarIsIsolated(t *testing.T) {
+	compose := read(t, "docker-compose.yml")
+	r := yamlBlock(t, compose, "  renderer:")
+	allowed := map[string]bool{"image": true, "restart": true, "entrypoint": true, "command": true, "mem_limit": true, "pids_limit": true, "read_only": true, "tmpfs": true, "cap_drop": true, "security_opt": true, "networks": true}
+	for _, k := range yamlKeys(r) {
+		if !allowed[k] {
+			t.Errorf("renderer sets %q; the sidecar may hold no credential, data, port, or extra privilege", k)
+		}
+	}
+	for _, must := range []string{"mem_limit", "read_only", "cap_drop"} {
+		if !strings.Contains(r, "    "+must+":") {
+			t.Errorf("renderer has no %s", must)
+		}
+	}
+	if got := yamlList(yamlBlock(t, r, "    networks:")); len(got) != 1 || got[0] != "render" {
+		t.Errorf("renderer networks %v, want only render", got)
+	}
+	if !regexp.MustCompile(`(?m)^    internal: true$`).MatchString(yamlBlock(t, yamlBlock(t, compose, "networks:"), "  render:")) {
+		t.Error("render network is not internal")
+	}
+	if got := yamlList(yamlBlock(t, yamlBlock(t, compose, "  ah:"), "    networks:")); strings.Join(got, ",") != "default,render" {
+		t.Errorf("ah networks %v, want default and render", got)
+	}
+	if m := regexp.MustCompile(`(?m)^    image: (\S+)$`).FindStringSubmatch(r); m == nil || strings.HasSuffix(m[1], ":latest") || !strings.Contains(m[1], ":") {
+		t.Errorf("renderer image %v must be pinned to a tested tag", m)
+	}
+}
+
+// V19: Chromium fails every request ah does not intercept, and the flags
+// reach it as single arguments.
+func TestRendererChromiumFlags(t *testing.T) {
+	r := yamlBlock(t, read(t, "docker-compose.yml"), "  renderer:")
+	flags := yamlList(yamlBlock(t, r, "    command:"))
+	for _, want := range []string{
+		"--proxy-server=127.0.0.1:9",
+		"--proxy-bypass-list=<-loopback>",
+		"--host-resolver-rules=MAP * ~NOTFOUND",
+	} {
+		found := false
+		for _, f := range flags {
+			found = found || f == want
+		}
+		if !found {
+			t.Errorf("renderer command lacks %q", want)
+		}
+	}
+	// "$$@" is compose for "$@": quoted, so "MAP * ~NOTFOUND" stays one
+	// argument instead of being split and globbed.
+	entry := yamlBlock(t, r, "    entrypoint:")
+	if !strings.Contains(entry, `/headless-shell/headless-shell `) || !strings.Contains(entry, `"$$@"`) {
+		t.Errorf("renderer entrypoint must exec headless-shell with \"$$@\": %s", entry)
+	}
+	if strings.Contains(entry, "--remote-debugging-address") {
+		t.Error("Chromium must listen on loopback only; socat bridges the port")
+	}
+}
+
+// I.thumb: ah finds the sidecar by its service name on the internal network.
+func TestRendererURLPointsAtSidecar(t *testing.T) {
+	ah := yamlBlock(t, read(t, "docker-compose.yml"), "  ah:")
+	if !regexp.MustCompile(`(?m)^      ARTIFACT_HOST_RENDERER_URL: http://renderer:9222$`).MatchString(ah) {
+		t.Error("ah does not set ARTIFACT_HOST_RENDERER_URL to http://renderer:9222")
+	}
+}

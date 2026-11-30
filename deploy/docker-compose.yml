@@ -16,5 +16,44 @@ services:
       ARTIFACT_HOST_S3_BUCKET: noomz-artifact-host
       ARTIFACT_HOST_S3_REGION: ap-southeast-1
       AWS_REGION: ap-southeast-1
+      ARTIFACT_HOST_RENDERER_URL: http://renderer:9222
     volumes:
       - /opt/artifact-host/data:/data
+    networks:
+      - default
+      - render
+
+  # Draws untrusted pages for thumbnails (V19). It has no credential, no
+  # data, no port, and one network, which is internal and shared only with
+  # ah. Chromium's proxy and resolver flags fail any request ah does not
+  # intercept. The image's run.sh passes its arguments unquoted, which would
+  # split the resolver rule, so the entrypoint is spelled out here.
+  renderer:
+    image: chromedp/headless-shell:159.0.8154.13
+    restart: unless-stopped
+    entrypoint:
+      - /bin/bash
+      - -c
+      - socat TCP4-LISTEN:9222,fork,reuseaddr TCP4:127.0.0.1:9223 & exec /headless-shell/headless-shell --no-sandbox --use-gl=angle --use-angle=swiftshader --remote-debugging-port=9223 "$$@"
+      - headless-shell
+    command:
+      - --proxy-server=127.0.0.1:9
+      - --proxy-bypass-list=<-loopback>
+      - --host-resolver-rules=MAP * ~NOTFOUND
+      - --force-webrtc-ip-handling-policy=disable_non_proxied_udp
+      - --disable-dev-shm-usage
+    mem_limit: 1g
+    pids_limit: 512
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - render
+
+networks:
+  render:
+    internal: true

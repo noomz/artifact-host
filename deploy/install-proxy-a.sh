@@ -53,8 +53,9 @@ fi
 
 cp "$ROOT/.env" "$ROOT/src/deploy/.env"
 compose=(sudo docker compose -f "$ROOT/src/deploy/docker-compose.yml" --project-directory "$ROOT/src/deploy")
-# Build first: a failed build leaves the old container serving.
+# Build and pull first: a failure here leaves the old containers serving.
 "${compose[@]}" build
+"${compose[@]}" pull renderer
 # V16: the new binary migrates the DB on start, so copy it first. The image has
 # no sqlite3, so stop the only writer and copy the files, journal included.
 "${compose[@]}" stop
