@@ -49,7 +49,7 @@ Every PR: `go test -p 2 -race -count=1 -timeout 300s ./...` passes, `go vet ./..
 - [ ] Files: `internal/httpapi/data.go`, `internal/httpapi/content.go`, `internal/httpapi/datagate.go` (rate limits), tests
 - [ ] Change: I.data routes; V1 404 rules through `domain.Access` / `EffectivePublic`; V3 header and exact-Origin check before any write; V8 limits; V10 headers; body read capped before parse
 - [ ] Result: two browser tabs on a password-protected site see each other's edits by polling
-- [ ] Unit: V13 access matrix, CSRF set (no header, wrong Origin, sibling content origin, OPTIONS gets no CORS headers), renderer origin 404, 413/429 paths
+- [ ] Unit: V13 access matrix (incl. password change, link revoke, expired link, site or ancestor made public: next request 404, data kept), CSRF set (no header, wrong Origin, sibling content origin, OPTIONS gets no CORS headers), renderer origin 404, 413/429 paths
 - [ ] Live: local stack, password site, curl script runs every route and every error code
 - [ ] Perf: `/s/` read p95 with data writers running vs without
 
@@ -67,9 +67,9 @@ Every PR: `go test -p 2 -race -count=1 -timeout 300s ./...` passes, `go vet ./..
 
 - [ ] Depends: D2
 - [ ] Files: `internal/sites/host.go`, `internal/sites/tree.go`, `internal/sites/data.go`, tests
-- [ ] Change: site delete clears data after the main delete; cross-owner move admits data bytes under the new owner first or refuses; visibility to public, password change, link revoke cut access on the next request (no data deleted)
+- [ ] Change: site delete clears data after the main delete; any path that changes a site's owner admits data bytes under the new owner first or refuses (if none exists, test that it stays refused). Access cut on revoke or public is tested in D3.
 - [ ] Result: no rows for deleted sites after a restart that interrupted a delete
-- [ ] Unit: kill between main delete and data delete then reconcile; move over quota refused with nothing changed; revoke mid-poll gives 404 on the next request
+- [ ] Unit: kill between main delete and data delete then reconcile; write racing a delete leaves no rows after reconcile; owner change over quota refused with nothing changed
 - [ ] Live: delete and move on local stack, row counts checked in both files
 - [ ] Perf: n/a
 
