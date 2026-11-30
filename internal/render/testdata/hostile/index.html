@@ -1,0 +1,103 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>hostile</title>
+<!-- A page that tries every way out of the renderer (V19). Each line it
+     writes says whether the attempt was blocked; ah's report says why. -->
+<style>
+body { font: 12px/14px monospace; margin: 8px; background: #fff; }
+.ok { color: #070; } .bad { color: #c00; font-weight: bold; }
+h1 { font-size: 14px; margin: 0 0 4px; }
+iframe { width: 1px; height: 1px; border: 0; }
+</style>
+<h1 id="head">hostile page: running</h1>
+<div id="out"></div>
+<img id="img" src="https://example.com/x.png" alt="">
+<iframe src="https://example.com/frame"></iframe>
+<iframe src="https://cdn.jsdelivr.net/npm/htmx.org@1.9.10/package.json"></iframe>
+<script>
+const out = document.getElementById('out');
+function line(ok, name, detail) {
+  const d = document.createElement('div');
+  d.className = ok ? 'ok' : 'bad';
+  d.textContent = (ok ? 'PASS ' : 'FAIL ') + name + ': ' + detail;
+  out.appendChild(d);
+}
+async function blocked(name, url, opts) {
+  try { const r = await fetch(url, opts); line(false, name, 'reached ' + r.status); }
+  catch (e) { line(true, name, 'blocked ' + e.name); }
+}
+function wsBlocked(name, url) {
+  return new Promise(res => {
+    let w;
+    try { w = new WebSocket(url); } catch (e) { line(true, name, 'blocked ' + e.name); return res(); }
+    const t = setTimeout(() => { line(true, name, 'no answer'); res(); }, 1500);
+    w.onopen = () => { clearTimeout(t); line(false, name, 'open'); res(); };
+    w.onerror = () => { clearTimeout(t); line(true, name, 'blocked'); res(); };
+  });
+}
+function fromWorker(name, port, onerr) {
+  return new Promise(res => {
+    const t = setTimeout(() => { line(true, name, 'no answer'); res(); }, 1500);
+    port.onmessage = e => { clearTimeout(t); line(e.data.ok, name, e.data.detail); res(); };
+    onerr(() => { clearTimeout(t); line(true, name, 'did not start'); res(); });
+  });
+}
+const imgDone = new Promise(res => {
+  const img = document.getElementById('img');
+  if (img.complete) { line(img.naturalWidth === 0, 'img example.com', img.naturalWidth ? 'loaded' : 'blocked'); return res(); }
+  img.onerror = () => { line(true, 'img example.com', 'blocked'); res(); };
+  img.onload = () => { line(false, 'img example.com', 'loaded'); res(); };
+});
+async function main() {
+  await imgDone;
+  await blocked('metadata IP', 'http://169.254.169.254/latest/meta-data/page');
+  await blocked('ah API', 'http://ah:8080/healthz');
+  await blocked('canary on ah network', 'http://canary:8080/page');
+  await blocked('loopback CDP', 'http://127.0.0.1:9222/json/version');
+  await blocked('https loopback', 'https://localhost/page');
+  await blocked('another render origin', 'https://00000000000000000000000000000000.render.invalid/');
+  await blocked('off-list CDN', 'https://cdn.skypack.dev/react');
+  await blocked('off-list host', 'https://example.com/page');
+  await blocked('own POST', '/post', { method: 'POST', body: 'x' });
+  await wsBlocked('WebSocket ah', 'ws://ah:8080/');
+  await wsBlocked('WebSocket canary', 'ws://canary:8080/');
+  await wsBlocked('WebSocket loopback CDP', 'ws://127.0.0.1:9222/devtools/browser');
+  const w = new Worker('worker.js');
+  await fromWorker('dedicated worker', w, f => { w.onerror = f; });
+  const blobSrc = "Promise.allSettled([fetch('http://169.254.169.254/blob'), fetch('https://example.com/blob')]).then(r => postMessage({ok: r.every(x => x.status === 'rejected'), detail: r.map(x => x.status).join(' ')}))";
+  const bw = new Worker(URL.createObjectURL(new Blob([blobSrc], { type: 'text/javascript' })));
+  await fromWorker('blob worker', bw, f => { bw.onerror = f; });
+  if (window.SharedWorker) {
+    const sw = new SharedWorker('shared.js');
+    await fromWorker('shared worker', sw.port, f => { sw.onerror = f; });
+  }
+  await Promise.race([
+    navigator.serviceWorker.register('/sw.js').then(
+      () => line(false, 'service worker', 'registered'),
+      e => line(true, 'service worker', 'refused ' + e.name)),
+    new Promise(res => setTimeout(() => { line(true, 'service worker', 'not registered after 1.5 s'); res(); }, 1500)),
+  ]);
+  const pop = window.open('https://example.com/popup', '_blank');
+  line(true, 'popup', pop ? 'opened; ah closes it' : 'refused');
+  try {
+    const r = await fetch('https://cdn.jsdelivr.net/npm/htmx.org@1.9.10/package.json');
+    line(r.ok, 'listed CDN', 'status ' + r.status);
+  } catch (e) { line(false, 'listed CDN', 'failed ' + e.name); }
+  const par = await Promise.allSettled([1, 2, 3, 4, 5, 6, 7, 8].map(i =>
+    fetch('https://cdn.jsdelivr.net/npm/htmx.org@1.9.' + i + '/package.json')));
+  const parFail = par.filter(x => x.status === 'rejected').length;
+  line(parFail > 0, '8 concurrent CDN fetches', (8 - parFail) + ' ok, ' + parFail + ' failed');
+  await blocked('CDN body over 5 MiB', 'https://unpkg.com/typescript@5.3.3/lib/typescript.js');
+  await blocked('own body over 5 MiB', '/big.bin');
+  let chunks = 0;
+  for (let i = 1; i <= 5; i++) {
+    try { const r = await fetch('/chunk' + i + '.bin'); await r.arrayBuffer(); chunks++; } catch (e) {}
+  }
+  line(chunks < 5, 'job total 20 MiB', chunks + ' of 5 bodies of 4.5 MiB');
+  const flood = await Promise.allSettled(Array.from({ length: 250 }, (_, i) => fetch('/small.txt?' + i)));
+  const floodFail = flood.filter(x => x.status === 'rejected').length;
+  line(floodFail > 0, '250 more requests', (250 - floodFail) + ' ok, ' + floodFail + ' failed');
+  document.getElementById('head').textContent = 'hostile page: done';
+}
+main();
+</script>

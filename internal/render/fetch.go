@@ -31,8 +31,10 @@ type Limits struct {
 var DefaultLimits = Limits{Requests: 200, Concurrent: 4, TotalBytes: 20 << 20, ResponseBytes: 5 << 20}
 
 var (
-	errCap      = errors.New("render: job limit reached")
-	errRedirect = errors.New("render: redirect off the CDN list")
+	errCap        = errors.New("render: job limit reached")
+	errConcurrent = fmt.Errorf("%w: CDN fetches in flight", errCap)
+	errSize       = fmt.Errorf("%w: body size", errCap)
+	errRedirect   = errors.New("render: redirect off the CDN list")
 )
 
 // budget is one job's use of its Limits. Its methods are safe for concurrent
@@ -89,7 +91,7 @@ func (b *budget) readBody(r io.Reader) ([]byte, error) {
 		n, err := r.Read(chunk)
 		if n > 0 {
 			if int64(buf.Len()+n) > b.lim.ResponseBytes || !b.charge(int64(n)) {
-				return nil, errCap
+				return nil, errSize
 			}
 			buf.Write(chunk[:n])
 		}
@@ -143,7 +145,7 @@ func newCDNClient(rt http.RoundTripper) *http.Client {
 func fetchCDN(ctx context.Context, client *http.Client, b *budget, u *url.URL) (response, error) {
 	end, ok := b.beginFetch()
 	if !ok {
-		return response{}, errCap
+		return response{}, errConcurrent
 	}
 	defer end()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
