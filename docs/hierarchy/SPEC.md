@@ -71,15 +71,15 @@ Data shape:
 
 | id | status | task | cites |
 |---|---|---|---|
-| T0 | . | Migration framework, `schema_migrations`, DB backup in install script | V16 |
-| T1 | . | Version lifecycle, leases, site lock, inventory backfill, prune (off by default), reconciler | V12,V13,V15,V16 |
-| T2 | . | `nodes` tree, projects, folders, Default migration, publish into folder, move, delete; owner-only, no container visibility yet | V1,V2,V8,V17,V22,I.project,I.folder,I.publish,I.move |
-| T3 | . | Team projects; resolver; migrate every visibility decision; container visibility; grant rules; `/v1/sites` candidates | V3,V4,V5,V6,V7,V10,V11,I.visibility,I.list |
-| T4 | . | Tags on nodes and files | V9,I.tag |
-| T5 | . | Search | V10,I.search |
-| T6 | . | Quota admission, limits, `ah quota`, admin | V14,V15,I.quota,I.admin |
-| T7 | . | Renderer sidecar, job worker, interception, thumbnail endpoints, off switch | V18,V19,V20,V21,I.thumb,I.deploy |
-| T8 | . | `thumbnail_url` in search and list; README, skill; deploy; live verify | V23 |
+| T0 | x | Migration framework, `schema_migrations`, DB backup in install script | V16 |
+| T1 | x | Version lifecycle, leases, site lock, inventory backfill, prune (off by default), reconciler | V12,V13,V15,V16 |
+| T2 | x | `nodes` tree, projects, folders, Default migration, publish into folder, move, delete; owner-only, no container visibility yet | V1,V2,V8,V17,V22,I.project,I.folder,I.publish,I.move |
+| T3 | x | Team projects; resolver; migrate every visibility decision; container visibility; grant rules; `/v1/sites` candidates | V3,V4,V5,V6,V7,V10,V11,I.visibility,I.list |
+| T4 | x | Tags on nodes and files | V9,I.tag |
+| T5 | x | Search | V10,I.search |
+| T6 | x | Quota admission, limits, `ah quota`, admin | V14,V15,I.quota,I.admin |
+| T7 | x | Renderer sidecar, job worker, interception, thumbnail endpoints, off switch | V18,V19,V20,V21,I.thumb,I.deploy |
+| T8 | x | `thumbnail_url` in search and list; README, skill; deploy; live verify | V23 |
 
 ## §B
 
