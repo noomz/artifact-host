@@ -50,7 +50,8 @@ type loginReq struct {
 	site     domain.SiteID
 	password string
 	next     string
-	ip       string
+	ip       string // X-Forwarded-For, as nginx sends it
+	peer     string // RemoteAddr; default httptest's 192.0.2.1, the fixture's proxy
 	csrf     string
 	origin   string
 	https    bool
@@ -72,6 +73,9 @@ func (f *contentFixture) login(q loginReq) *httptest.ResponseRecorder {
 	}
 	if q.ip != "" {
 		r.Header.Set("X-Forwarded-For", q.ip)
+	}
+	if q.peer != "" {
+		r.RemoteAddr = q.peer
 	}
 	if q.origin != "" {
 		r.Header.Set("Origin", q.origin)

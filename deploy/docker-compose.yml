@@ -17,6 +17,7 @@ services:
       ARTIFACT_HOST_S3_REGION: ap-southeast-1
       AWS_REGION: ap-southeast-1
       ARTIFACT_HOST_RENDERER_URL: http://renderer:9222
+      ARTIFACT_HOST_TRUSTED_PROXIES: 172.28.70.1/32
     volumes:
       - /opt/artifact-host/data:/data
     networks:
@@ -54,6 +55,17 @@ services:
     networks:
       - render
 
+# Pinned so ARTIFACT_HOST_TRUSTED_PROXIES can name nginx: a request through
+# the published port reaches ah from the default network's gateway, with
+# Docker's userland proxy on or off. Any other peer, the renderer included,
+# is counted as itself by the login limits.
 networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.28.70.0/24
   render:
     internal: true
+    ipam:
+      config:
+        - subnet: 172.28.71.0/24

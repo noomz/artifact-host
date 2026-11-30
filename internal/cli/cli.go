@@ -104,6 +104,11 @@ func cmdServe(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
+	trusted, err := httpapi.ParseTrustedProxies(os.Getenv("ARTIFACT_HOST_TRUSTED_PROXIES"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ARTIFACT_HOST_TRUSTED_PROXIES:", err)
+		return 2
+	}
 	db, err := meta.Open(*sqlite)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -136,6 +141,10 @@ func cmdServe(args []string) int {
 	go h.RunReconciler(context.Background(), 10*time.Minute)
 	srv := httpapi.New(h, admin, *base)
 	srv.ContentDomain = content
+	srv.TrustedProxies = trusted
+	if len(trusted) == 0 {
+		fmt.Fprintln(os.Stderr, "ARTIFACT_HOST_TRUSTED_PROXIES is empty: X-Forwarded-For is ignored and login limits count the peer address")
+	}
 	fmt.Fprintf(os.Stderr, "listening %s\n", *listen)
 	if err := http.ListenAndServe(*listen, srv.Handler()); err != nil {
 		fmt.Fprintln(os.Stderr, err)

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -26,13 +27,16 @@ type Server struct {
 	BaseURL string
 	// ContentDomain is the parent of per-site content hosts. Empty disables them.
 	ContentDomain string
-	newUserID     func() domain.UserID
-	newTeamID     func() domain.TeamID
-	newToken      func() (raw string, hash []byte)
-	sessions      *sessionStore
-	logins        *loginLimit
-	grantLogins   *loginLimit
-	searches      *searchGate
+	// TrustedProxies are the peers whose X-Forwarded-For is read. Empty
+	// means the header is ignored and every limit counts the peer address.
+	TrustedProxies []netip.Prefix
+	newUserID      func() domain.UserID
+	newTeamID      func() domain.TeamID
+	newToken       func() (raw string, hash []byte)
+	sessions       *sessionStore
+	logins         *loginLimit
+	grantLogins    *loginLimit
+	searches       *searchGate
 }
 
 func New(h *sites.Host, admin, baseURL string) *Server {

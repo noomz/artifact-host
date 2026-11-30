@@ -5,8 +5,10 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
-	"net"
+	"fmt"
 	"net/http"
+	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -244,14 +246,40 @@ func (s *Server) csrfProtect(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func clientIP(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		parts := strings.Split(xff, ",")
-		return strings.TrimSpace(parts[len(parts)-1])
+// ParseTrustedProxies reads ARTIFACT_HOST_TRUSTED_PROXIES: CIDRs or single
+// IPs, split by commas or spaces. Empty means no proxy is trusted.
+func ParseTrustedProxies(raw string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, f := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ' ' }) {
+		p, err := netip.ParsePrefix(f)
+		if err != nil {
+			a, aerr := netip.ParseAddr(f)
+			if aerr != nil {
+				return nil, fmt.Errorf("trusted proxy %q: want a CIDR or an IP", f)
+			}
+			p = netip.PrefixFrom(a, a.BitLen())
+		}
+		out = append(out, p.Masked())
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	return out, nil
+}
+
+// clientIP is the address the login limits count. A peer in TrustedProxies
+// is the reverse proxy, and the last X-Forwarded-For entry is the address it
+// appended. Any other peer, such as the renderer on the internal network,
+// could write that header itself, so it counts as its own address.
+func (s *Server) clientIP(r *http.Request) string {
+	ap, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
 	}
-	return host
+	peer := ap.Addr().Unmap()
+	if !slices.ContainsFunc(s.TrustedProxies, func(p netip.Prefix) bool { return p.Contains(peer) }) {
+		return peer.String()
+	}
+	xff := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	if ip, err := netip.ParseAddr(strings.TrimSpace(xff[len(xff)-1])); err == nil {
+		return ip.Unmap().String()
+	}
+	return peer.String()
 }

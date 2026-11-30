@@ -97,7 +97,7 @@ func (s *Server) grantLoginPOST(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	siteKey := string(site.ID)
-	ipKey := siteKey + "|" + clientIP(r)
+	ipKey := siteKey + "|" + s.clientIP(r)
 	if !s.grantLogins.reserve(limitKey{ipKey, loginMaxFail}, limitKey{siteKey, grantFailsPerSite}) {
 		w.Header().Set("Retry-After", strconv.Itoa(int(loginWindow.Seconds())))
 		http.Error(w, "Too many attempts. Try again later.", http.StatusTooManyRequests)

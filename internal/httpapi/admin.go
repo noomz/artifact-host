@@ -107,7 +107,7 @@ func (s *Server) adminLoginGET(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) adminLoginPOST(w http.ResponseWriter, r *http.Request) {
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	if !s.logins.begin(ip) {
 		http.Redirect(w, r, "/admin/login?err=rate", http.StatusSeeOther)
 		return

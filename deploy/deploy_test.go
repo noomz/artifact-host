@@ -3,6 +3,7 @@
 package deploy
 
 import (
+	"net/netip"
 	"os"
 	"regexp"
 	"strings"
@@ -291,5 +292,37 @@ func TestRendererURLPointsAtSidecar(t *testing.T) {
 	ah := yamlBlock(t, read(t, "docker-compose.yml"), "  ah:")
 	if !regexp.MustCompile(`(?m)^      ARTIFACT_HOST_RENDERER_URL: http://renderer:9222$`).MatchString(ah) {
 		t.Error("ah does not set ARTIFACT_HOST_RENDERER_URL to http://renderer:9222")
+	}
+}
+
+// V9: login limits read X-Forwarded-For only from nginx. nginx reaches ah
+// through the published port, so from the default network's gateway; that
+// network is pinned, its gateway is the one trusted proxy, and the renderer's
+// network does not overlap it.
+func TestTrustedProxyIsThePinnedGateway(t *testing.T) {
+	compose := read(t, "docker-compose.yml")
+	nets := yamlBlock(t, compose, "networks:")
+	subnet := func(name string) netip.Prefix {
+		t.Helper()
+		m := regexp.MustCompile(`(?m)^\s*- subnet: (\S+)$`).FindStringSubmatch(yamlBlock(t, nets, "  "+name+":"))
+		if m == nil {
+			t.Fatalf("network %s has no pinned subnet", name)
+		}
+		p, err := netip.ParsePrefix(m[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	def, render := subnet("default"), subnet("render")
+	if def.Overlaps(render) {
+		t.Errorf("default %s overlaps render %s", def, render)
+	}
+	m := regexp.MustCompile(`(?m)^      ARTIFACT_HOST_TRUSTED_PROXIES: (\S+)$`).FindStringSubmatch(yamlBlock(t, compose, "  ah:"))
+	if m == nil {
+		t.Fatal("ah does not set ARTIFACT_HOST_TRUSTED_PROXIES")
+	}
+	if want := def.Addr().Next().String() + "/32"; m[1] != want {
+		t.Errorf("ARTIFACT_HOST_TRUSTED_PROXIES %s, want the default gateway %s only", m[1], want)
 	}
 }

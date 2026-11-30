@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -47,6 +48,9 @@ func newContentFixture(t *testing.T) *contentFixture {
 	}
 	srv := New(sites.New(db, blob.NewMemory()), "admintok", "https://artifacts.test")
 	srv.ContentDomain = contentZone
+	// httptest requests come from 192.0.2.1. Trusting it as the proxy keeps
+	// loginReq.ip on the production path: nginx's X-Forwarded-For.
+	srv.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("192.0.2.1/32")}
 	return &contentFixture{t: t, srv: srv, handler: srv.Handler(), db: db, owner: domain.Principal{User: "owner"}, token: "owner-token"}
 }
 
