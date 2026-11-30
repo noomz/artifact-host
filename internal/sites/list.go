@@ -9,10 +9,12 @@ import (
 // Listed is a site in the actor's discovery scope, with the scopes it falls
 // in (V11). Owned: the actor owns its project. InTeam: a team of the
 // actor's owns its project, or a level of its chain shares it with one.
+// Thumbnail: the thumbnail endpoint serves one for it now (V18, V21).
 type Listed struct {
-	Site   domain.Site
-	Owned  bool
-	InTeam bool
+	Site      domain.Site
+	Owned     bool
+	InTeam    bool
+	Thumbnail bool
 }
 
 // Sites lists the live sites the actor may find (V10, V11), by name. Being
@@ -41,6 +43,8 @@ func (h *Host) Sites(ctx context.Context, actor domain.Principal) ([]Listed, err
 		scope[id] = Listed{
 			Owned:  owner.User() != "" && owner.User() == actor.User,
 			InTeam: domain.InTeam(actor.Teams, owner.Team()) || domain.SharedWith(actor, chain),
+			// Set only with a done thumbnail, below.
+			Thumbnail: h.Renderer != nil && domain.ThumbnailsOn(chain),
 		}
 		ids = append(ids, id)
 	}
@@ -48,10 +52,17 @@ func (h *Host) Sites(ctx context.Context, actor domain.Principal) ([]Listed, err
 	if err != nil {
 		return nil, err
 	}
+	done := map[domain.SiteID]bool{}
+	if h.Renderer != nil {
+		if done, err = h.Meta.ThumbsDone(ctx, ids); err != nil {
+			return nil, err
+		}
+	}
 	out := make([]Listed, 0, len(sites))
 	for _, s := range sites {
 		l := scope[s.ID]
 		l.Site = s
+		l.Thumbnail = l.Thumbnail && done[s.ID]
 		out = append(out, l)
 	}
 	return out, nil

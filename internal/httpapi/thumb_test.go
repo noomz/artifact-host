@@ -220,3 +220,75 @@ func TestThumbnailEndpointWithoutRenderer(t *testing.T) {
 	ada.want(http.StatusNotFound, "GET", "/v1/sites/"+site+"/thumbnail", nil, nil)
 	admin.want(http.StatusNotFound, "GET", "/admin/thumbs/"+site, nil, nil)
 }
+
+// T8: list and search items carry thumbnail_url exactly when the thumbnail
+// endpoint would serve the artifact's thumbnail now (V18, V21).
+func TestThumbnailURLInListAndSearch(t *testing.T) {
+	s, ts, _ := testServer(t)
+	liftSearchGate(s)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	if err := s.Host.Meta.CreateUser(ctx, "ada", "ada", TokenHash("ada-token")); err != nil {
+		t.Fatal(err)
+	}
+	s.Host.Renderer = pngRenderer{}
+	go s.Host.RunThumbs(ctx)
+	ada := apiClient{t, ts.URL, "ada-token"}
+	work := decode[treeNode](t, ada.want(http.StatusCreated, "POST", "/v1/projects", `{"name":"Work"}`, nil))
+	quiet := decode[treeNode](t, ada.want(http.StatusCreated, "POST", "/v1/projects/"+work.ID+"/folders", `{"name":"Quiet"}`, nil))
+	ada.want(http.StatusNoContent, "PATCH", "/v1/folders/"+quiet.ID, `{"thumbnails":"off"}`, nil)
+	publish := func(name string, h map[string]string) string {
+		t.Helper()
+		h["Site-Name"] = name
+		return decode[map[string]string](t, ada.want(http.StatusCreated, "POST", "/v1/sites", tarBody(t, map[string]string{"index.html": "hi"}), h))["id"]
+	}
+	shown := publish("shown", map[string]string{"Project-Id": work.ID})
+	hidden := publish("hidden", map[string]string{"Folder-Id": quiet.ID})
+	forced := publish("forced", map[string]string{"Folder-Id": quiet.ID, "Thumbnails": "on"})
+	for _, id := range []string{shown, forced} {
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			if code, _, _ := getThumb(t, http.DefaultClient, ts.URL+"/v1/sites/"+id+"/thumbnail", "ada-token"); code == http.StatusOK {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("thumbnail of %s never drawn", id)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	urls := func() (list, search map[string]string) {
+		t.Helper()
+		list, search = map[string]string{}, map[string]string{}
+		for _, it := range decode[[]map[string]any](t, ada.want(http.StatusOK, "GET", "/v1/sites", nil, nil)) {
+			u, _ := it["thumbnail_url"].(string)
+			list[it["id"].(string)] = u
+		}
+		page := decode[struct{ Items []map[string]any }](t, ada.want(http.StatusOK, "GET", "/v1/search?kind=artifact", nil, nil))
+		for _, it := range page.Items {
+			u, _ := it["thumbnail_url"].(string)
+			search[it["id"].(string)] = u
+		}
+		return list, search
+	}
+	want := map[string]string{
+		shown:  ts.URL + "/v1/sites/" + shown + "/thumbnail",
+		hidden: "",
+		forced: ts.URL + "/v1/sites/" + forced + "/thumbnail",
+	}
+	list, search := urls()
+	for id, w := range want {
+		if list[id] != w || search[id] != w {
+			t.Errorf("%s: list %q, search %q, want %q", id, list[id], search[id], w)
+		}
+	}
+	// Turning the setting off hides it at once; no renderer hides all.
+	ada.want(http.StatusNoContent, "PATCH", "/v1/sites/"+shown, `{"thumbnails":"off"}`, nil)
+	if list, search := urls(); list[shown] != "" || search[shown] != "" {
+		t.Errorf("off: list %q, search %q", list[shown], search[shown])
+	}
+	s.Host.Renderer = nil
+	if list, search := urls(); list[forced] != "" || search[forced] != "" {
+		t.Errorf("no renderer: list %q, search %q", list[forced], search[forced])
+	}
+}

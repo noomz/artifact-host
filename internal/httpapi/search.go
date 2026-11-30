@@ -15,7 +15,10 @@ type searchResult struct {
 	Path     string          `json:"path"`
 	FilePath string          `json:"file_path,omitempty"`
 	URL      string          `json:"url,omitempty"`
-	Tags     []domain.Tag    `json:"tags"`
+	// ThumbnailURL is set on an artifact whose thumbnail the endpoint
+	// would serve now.
+	ThumbnailURL string       `json:"thumbnail_url,omitempty"`
+	Tags         []domain.Tag `json:"tags"`
 }
 
 type searchPage struct {
@@ -51,12 +54,26 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	var arts []domain.SiteID
+	for _, it := range items {
+		if it.Kind == domain.ItemArtifact {
+			arts = append(arts, domain.SiteID(it.ID))
+		}
+	}
+	shown, err := s.Host.ThumbnailsShown(r.Context(), arts)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	out := searchPage{Items: make([]searchResult, len(items)), NextCursor: next}
 	for i, it := range items {
 		res := searchResult{Kind: it.Kind, ID: it.ID, Name: it.Name, Path: it.Path, FilePath: it.FilePath, Tags: it.Tags}
 		switch it.Kind {
 		case domain.ItemArtifact:
 			res.URL = s.BaseURL + "/s/" + string(it.ID) + "/"
+			if shown[domain.SiteID(it.ID)] {
+				res.ThumbnailURL = s.thumbnailURL(domain.SiteID(it.ID))
+			}
 		case domain.ItemFile:
 			res.URL = s.BaseURL + "/s/" + string(it.ID) + "/" + (&url.URL{Path: it.FilePath}).EscapedPath()
 		}

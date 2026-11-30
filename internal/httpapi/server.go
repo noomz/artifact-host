@@ -238,6 +238,8 @@ type siteResult struct {
 	Visibility domain.Visibility `json:"visibility"`
 	Version    domain.VersionID  `json:"version"`
 	URL        string            `json:"url"`
+	// ThumbnailURL is set when the thumbnail endpoint would serve one now.
+	ThumbnailURL string `json:"thumbnail_url,omitempty"`
 }
 
 func (s *Server) listSites(w http.ResponseWriter, r *http.Request) {
@@ -277,7 +279,11 @@ func (s *Server) listSites(w http.ResponseWriter, r *http.Request) {
 		if (scope == "owned" && !l.Owned) || (scope == "team" && !l.InTeam) || (visibility != "" && site.Visibility != visibility) || !containsFold(site.Name, needle) {
 			continue
 		}
-		out = append(out, siteResult{site.ID, site.Name, site.Owner, site.Team, site.Visibility, site.Current, s.BaseURL + "/s/" + string(site.ID) + "/"})
+		res := siteResult{site.ID, site.Name, site.Owner, site.Team, site.Visibility, site.Current, s.BaseURL + "/s/" + string(site.ID) + "/", ""}
+		if l.Thumbnail {
+			res.ThumbnailURL = s.thumbnailURL(site.ID)
+		}
+		out = append(out, res)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, out)
@@ -516,4 +522,9 @@ func newToken() (string, []byte) {
 func TokenHash(raw string) []byte {
 	sum := sha256.Sum256([]byte(raw))
 	return sum[:]
+}
+
+// thumbnailURL is where a bearer reads site's thumbnail (I.thumb).
+func (s *Server) thumbnailURL(site domain.SiteID) string {
+	return s.BaseURL + "/v1/sites/" + string(site) + "/thumbnail"
 }

@@ -276,6 +276,16 @@ func (h *Host) Thumbnail(ctx context.Context, actor *domain.Principal, id domain
 	return r, err
 }
 
+// ThumbnailsShown reports which of ids have a thumbnail the endpoint serves
+// now to a caller who may read them (V18, V21). The caller has checked
+// access; with no renderer configured, none has.
+func (h *Host) ThumbnailsShown(ctx context.Context, ids []domain.SiteID) (map[domain.SiteID]bool, error) {
+	if h.Renderer == nil || len(ids) == 0 {
+		return map[domain.SiteID]bool{}, nil
+	}
+	return h.Meta.ThumbsShown(ctx, ids)
+}
+
 // ThumbnailSites lists the sites whose thumbnail an admin can open now.
 func (h *Host) ThumbnailSites(ctx context.Context) (map[domain.SiteID]bool, error) {
 	out := map[domain.SiteID]bool{}

@@ -3,6 +3,7 @@ package meta
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -174,6 +175,64 @@ WHERE j.state = ? AND v.state = ? ORDER BY j.site_id`, domain.ThumbDone, domain.
 		out = append(out, id)
 	}
 	return out, rows.Err()
+}
+
+// ThumbsShown reports which of ids are live artifacts whose thumbnail the
+// endpoint would serve now: a done thumbnail of a committed version, and
+// thumbnails on by the nearest explicit setting up the chain (V18). It
+// checks no access.
+func (m *DB) ThumbsShown(ctx context.Context, ids []domain.SiteID) (map[domain.SiteID]bool, error) {
+	out := map[domain.SiteID]bool{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	list, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	err = eachRow(ctx, m.sql, func(r *sql.Rows) error {
+		var id domain.SiteID
+		if err := r.Scan(&id); err != nil {
+			return err
+		}
+		out[id] = true
+		return nil
+	}, `WITH RECURSIVE up(site, parent, t) AS (
+  SELECT n.id, n.parent_id, n.thumbnails FROM nodes n
+  WHERE n.id IN (SELECT value FROM json_each(?)) AND n.kind = 'artifact' AND n.state = 'live'
+  UNION ALL
+  SELECT up.site, n.parent_id, n.thumbnails FROM up JOIN nodes n ON n.id = up.parent WHERE up.t = ?
+)
+SELECT site FROM up GROUP BY site HAVING max(t = ?) = 0
+INTERSECT
+SELECT j.site_id FROM thumb_jobs j JOIN versions v ON v.id = j.version_id
+WHERE j.site_id IN (SELECT value FROM json_each(?)) AND j.state = ? AND v.state = ?`,
+		string(list), domain.ThumbsInherit, domain.ThumbsOff, string(list), domain.ThumbDone, domain.VersionCommitted)
+	return out, err
+}
+
+// ThumbsDone reports which of ids have a done thumbnail of a committed
+// version. It checks neither the setting nor access.
+func (m *DB) ThumbsDone(ctx context.Context, ids []domain.SiteID) (map[domain.SiteID]bool, error) {
+	out := map[domain.SiteID]bool{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	list, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	err = eachRow(ctx, m.sql, func(r *sql.Rows) error {
+		var id domain.SiteID
+		if err := r.Scan(&id); err != nil {
+			return err
+		}
+		out[id] = true
+		return nil
+	}, `SELECT DISTINCT j.site_id FROM thumb_jobs j JOIN versions v ON v.id = j.version_id
+WHERE j.site_id IN (SELECT value FROM json_each(?)) AND j.state = ? AND v.state = ?`,
+		string(list), domain.ThumbDone, domain.VersionCommitted)
+	return out, err
 }
 
 // SetThumbnails sets a live node's thumbnail setting and, in the same
