@@ -33,10 +33,12 @@ type Host struct {
 	thumbs thumbWorker
 	now    func() time.Time
 	lease  time.Duration
+	// thumbCommit bounds how long a thumbnail commit holds the site lock.
+	thumbCommit time.Duration
 }
 
 func New(m *meta.DB, b blob.Store) *Host {
-	return &Host{Meta: m, Blob: b, Retention: DefaultRetention, now: time.Now, lease: leaseTTL}
+	return &Host{Meta: m, Blob: b, Retention: DefaultRetention, now: time.Now, lease: leaseTTL, thumbCommit: thumbCommitTTL}
 }
 
 type PublishIn struct {

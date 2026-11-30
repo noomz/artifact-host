@@ -26,6 +26,10 @@ const (
 	// thumbRetry is how long the worker waits after the renderer did not
 	// answer.
 	thumbRetry = 30 * time.Second
+	// thumbCommitTTL bounds a commit, which holds the site lock, so a stalled
+	// S3 put cannot block the site's publish, delete, and prune, or the
+	// worker. The put gets half, leaving the job's state move time to run.
+	thumbCommitTTL = 30 * time.Second
 )
 
 // thumbWorker is the thumbnail state a Host keeps in memory. Its zero value
@@ -138,7 +142,9 @@ func (h *Host) drawThumb(ctx context.Context, job meta.ThumbJob) error {
 		return h.openVersion(ctx, job.Site, job.Version, p)
 	})
 	log.Printf("thumbnail %s/%s in %v: %s, err=%v", job.Site, job.Version, time.Since(start).Round(time.Millisecond), rep.Summary(), err)
-	return h.commitRender(context.WithoutCancel(ctx), job, shot, err, rctx.Err() != nil)
+	cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), h.thumbCommit)
+	defer ccancel()
+	return h.commitRender(cctx, job, shot, err, rctx.Err() != nil)
 }
 
 // startRender checks under the site lock that the job's version is still
@@ -162,8 +168,9 @@ func (h *Host) startRender(ctx context.Context, job meta.ThumbJob, cancel contex
 // commitRender records a job's outcome under the site lock (V20). The PNG is
 // stored only if the version is still committed, its node live, and the
 // setting on; otherwise it is discarded and the job skipped. A job
-// cancelled while its version stays current, or whose renderer did not
-// answer, goes back to pending.
+// cancelled while its version stays current, whose renderer did not answer,
+// or whose put failed or ran out of time, goes back to pending. ctx carries
+// the commit's deadline.
 func (h *Host) commitRender(ctx context.Context, job meta.ThumbJob, shot []byte, renderErr error, cancelled bool) error {
 	unlock := h.locks.lock(job.Site)
 	defer unlock()
@@ -183,7 +190,7 @@ func (h *Host) commitRender(ctx context.Context, job meta.ThumbJob, shot []byte,
 	default:
 		if err := render.CheckPNG(shot); err != nil {
 			to, reason = domain.ThumbFailed, err.Error()
-		} else if err := h.Blob.Put(ctx, thumbKey(job.Site, job.Version), shot, "image/png"); err != nil {
+		} else if err := h.putThumb(ctx, job, shot); err != nil {
 			to, ret = domain.ThumbPending, err
 		}
 	}
@@ -191,6 +198,12 @@ func (h *Host) commitRender(ctx context.Context, job meta.ThumbJob, shot []byte,
 		return err
 	}
 	return ret
+}
+
+func (h *Host) putThumb(ctx context.Context, job meta.ThumbJob, shot []byte) error {
+	ctx, cancel := context.WithTimeout(ctx, h.thumbCommit/2)
+	defer cancel()
+	return h.Blob.Put(ctx, thumbKey(job.Site, job.Version), shot, "image/png")
 }
 
 // thumbWanted reports whether job's thumbnail may be drawn and stored: its

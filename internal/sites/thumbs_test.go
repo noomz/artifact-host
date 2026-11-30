@@ -330,3 +330,40 @@ func TestNoRendererHidesThumbnails(t *testing.T) {
 		t.Fatalf("err %v, want ErrNotFound with no renderer", err)
 	}
 }
+
+// V20: a stalled S3 put gives up at the commit's deadline, so the site lock
+// it holds frees and a same-site publish goes through; the job is pending.
+func TestStalledThumbnailPutReleasesTheSiteLock(t *testing.T) {
+	h, ada := setup(t)
+	ctx := context.Background()
+	h.thumbCommit = 200 * time.Millisecond
+	h.Renderer = &fakeRenderer{}
+	out, err := h.Publish(ctx, ada, PublishIn{Visibility: domain.VisPublic, Files: page("x")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stalled := gate(h.Blob) // never released: the put waits for its deadline
+	h.Blob = stalled
+	done := make(chan error, 1)
+	go func() { _, err := h.thumbOnce(ctx); done <- err }()
+	<-stalled.started
+	published := make(chan error, 1)
+	go func() {
+		_, err := h.Publish(ctx, ada, PublishIn{Site: out.Site, Files: page("y")})
+		published <- err
+	}()
+	select {
+	case err := <-published:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("publish blocked behind a stalled thumbnail put")
+	}
+	if err := <-done; !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("worker err %v, want the put's deadline", err)
+	}
+	if s := jobState(t, h, out.Version); s != domain.ThumbPending {
+		t.Fatalf("job %s after a stalled put, want pending", s)
+	}
+}
