@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/noomz/artifact-host/internal/blob"
+	"github.com/noomz/artifact-host/internal/domain"
 	"github.com/noomz/artifact-host/internal/meta"
 	"github.com/noomz/artifact-host/internal/sites"
 )
@@ -56,7 +57,7 @@ func BenchmarkServeChain(b *testing.B) {
 	}
 	project := id(call(http.MethodPost, "/v1/projects", `{"name":"bench"}`, auth))
 	parent := ""
-	for i := 0; i < 8; i++ {
+	for i := 0; i < domain.MaxFolderDepth; i++ {
 		body := `{"name":"f"}`
 		if parent != "" {
 			body = `{"name":"f","parent_id":"` + parent + `"}`
