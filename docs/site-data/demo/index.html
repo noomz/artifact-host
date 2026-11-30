@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shared transcript</title>
+<style>
+	body { font: 16px/1.45 system-ui, sans-serif; margin: 0 auto; max-width: 46rem; padding: 1.5rem 1rem 4rem; color: #1d1d1f; }
+	header { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; align-items: baseline; }
+	h1 { font-size: 1.4rem; margin: 0 auto 0 0; }
+	#status { color: #6b6b70; font-size: .85rem; }
+	.error { background: #fdecea; border: 1px solid #e0b4b0; border-radius: 6px; padding: .75rem 1rem; margin: 1rem 0; }
+	ol { padding: 0; list-style: none; margin: 1rem 0; }
+	.line { display: grid; grid-template-columns: 6.5rem 1fr auto; gap: .5rem; align-items: center; padding: .3rem 0; border-bottom: 1px solid #eee; }
+	.who { color: #6b6b70; font-size: .85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.text { font: inherit; border: 1px solid transparent; border-radius: 4px; padding: .2rem .35rem; width: 100%; box-sizing: border-box; }
+	.text:hover, .text:focus { border-color: #c7c7cc; }
+	.line.stale .text { border-color: #e6a23c; }
+	.del { border: 0; background: none; color: #8e8e93; cursor: pointer; font-size: 1.1rem; }
+	.conflict { grid-column: 1 / -1; background: #fff8e6; border: 1px solid #e6c97a; border-radius: 6px; padding: .6rem .8rem; }
+	.conflict q { display: block; margin: .2rem 0 .4rem; }
+	.conflict button, #compose button { font: inherit; padding: .3rem .8rem; margin-right: .4rem; cursor: pointer; }
+	#compose textarea { font: inherit; width: 100%; box-sizing: border-box; padding: .5rem; }
+	#compose .row { display: flex; gap: .5rem; margin-top: .5rem; align-items: center; }
+	body.off ol, body.off #compose { opacity: .45; pointer-events: none; }
+	.hint { color: #6b6b70; font-size: .85rem; }
+</style>
+</head>
+<body>
+<header>
+	<h1>Shared transcript</h1>
+	<label>Your name <input id="name" maxlength="40" autocomplete="off"></label>
+	<span id="status" role="status"></span>
+</header>
+<div id="error" class="error" role="alert" hidden></div>
+<ol id="lines"></ol>
+<div id="compose">
+	<textarea id="draft" rows="3" placeholder="Type or paste lines. Each line becomes one entry."></textarea>
+	<div class="row">
+		<button id="add" type="button">Add</button>
+		<button id="dictate" type="button" hidden>Dictate</button>
+		<span class="hint">Click a line to edit it. Press Enter to save, Escape to cancel.</span>
+	</div>
+</div>
+<script>
+"use strict";
+// Shared transcript on artifact-host site data (README "Site data").
+// One doc per line in collection "lines": {text, by, t}. The page polls the
+// change feed every 2 s, writes with If-Match, and resolves 409 per line.
+const API = "/__ah/data/lines";
+const POLL_MS = 2000;
+const FEED_PAGE = 500;
+const docs = new Map(); // id -> {rev, body}
+let seq = 0;
+const el = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const docURL = id => API + "/" + encodeURIComponent(id);
+
+class DataError extends Error {
+	constructor(status, data) { super("HTTP " + status); this.status = status; this.data = data; }
+}
+
+// call sends one data request. It waits out 429 and returns {data, etag}.
+async function call(method, url, body, headers = {}) {
+	for (;;) {
+		const h = { "X-AH-Data": "1", ...headers };
+		if (body !== undefined) h["Content-Type"] = "application/json";
+		const r = await fetch(url, { method, headers: h, cache: "no-store", body: body === undefined ? undefined : JSON.stringify(body) });
+		if (r.status === 429) { await sleep(1000 * (Number(r.headers.get("Retry-After")) || 1)); continue; }
+		const data = await r.json().catch(() => null);
+		if (!r.ok) throw new DataError(r.status, data);
+		return { data, etag: r.headers.get("ETag") };
+	}
+}
+const unquote = etag => etag ? etag.replace(/^"|"$/g, "") : "";
+
+// pull applies every change after seq. With seq 0 it loads everything.
+async function pull() {
+	for (;;) {
+		const { data: page } = await call("GET", API + "?since=" + seq);
+		for (const c of page.changes) {
+			if (c.deleted) { docs.delete(c.id); continue; }
+			if (docs.get(c.id)?.rev === c.rev) continue;
+			try {
+				const { data, etag } = await call("GET", docURL(c.id));
+				docs.set(c.id, { rev: unquote(etag), body: data });
+			} catch (e) {
+				if (e.status !== 404) throw e; // deleted since; a later change says so
+			}
+		}
+		seq = page.seq;
+		if (page.changes.length < FEED_PAGE) break;
+	}
+	render();
+}
+
+async function poll() {
+	for (;;) {
+		try {
+			await pull();
+			setError("");
+			el("status").textContent = docs.size + (docs.size === 1 ? " line" : " lines") + ", synced at " + new Date().toLocaleTimeString();
+		} catch (e) {
+			if (e.status === 410) { docs.clear(); seq = 0; continue; } // resync: load the list again
+			setError(e.status === 404
+				? "Shared data is not available for this page. The owner may have turned it off, or your access ended. Reload the page to try again."
+				: "Could not reach the server (" + (e.status || e.message) + "). Retrying.");
+		}
+		await sleep(POLL_MS);
+	}
+}
+
+function setError(msg) {
+	el("error").textContent = msg;
+	el("error").hidden = !msg;
+	document.body.classList.toggle("off", !!msg);
+}
+
+function render() {
+	const list = el("lines");
+	for (const row of [...list.children]) if (!docs.has(row.dataset.id)) row.remove();
+	const sorted = [...docs].sort(([a, x], [b, y]) => (x.body.t - y.body.t) || (a < b ? -1 : 1));
+	let prev = null;
+	for (const [id, doc] of sorted) {
+		let row = list.querySelector('[data-id="' + CSS.escape(id) + '"]');
+		if (!row) row = makeRow(id);
+		const want = prev ? prev.nextElementSibling : list.firstElementChild;
+		if (row !== want) list.insertBefore(row, want); // moves only rows out of place, so a focused input keeps focus
+		row.querySelector(".who").textContent = doc.body.by || "someone";
+		const input = row.querySelector(".text");
+		if (row.dataset.editing) row.classList.toggle("stale", doc.rev !== row.dataset.baseRev);
+		else if (input.value !== doc.body.text) input.value = doc.body.text;
+		prev = row;
+	}
+}
+
+function makeRow(id) {
+	const row = document.createElement("li");
+	row.className = "line";
+	row.dataset.id = id;
+	row.innerHTML = '<span class="who"></span><input class="text" maxlength="5000" aria-label="Line text"><button class="del" type="button" aria-label="Delete line">&times;</button><div class="conflict" hidden></div>';
+	const input = row.querySelector(".text");
+	input.addEventListener("focus", () => {
+		if (row.dataset.editing) return;
+		row.dataset.editing = "1";
+		row.dataset.base = input.value;
+		row.dataset.baseRev = docs.get(id).rev;
+	});
+	input.addEventListener("keydown", e => {
+		if (e.key === "Enter") input.blur();
+		if (e.key === "Escape") { input.value = row.dataset.base; input.blur(); }
+	});
+	input.addEventListener("blur", () => { if (!input.readOnly) save(row).catch(report); });
+	row.querySelector(".del").addEventListener("click", () => remove(id).catch(report));
+	return row;
+}
+
+function endEdit(row) {
+	delete row.dataset.editing;
+	row.classList.remove("stale");
+	row.querySelector(".conflict").hidden = true;
+	row.querySelector(".text").readOnly = false;
+	render();
+}
+
+async function save(row) {
+	const id = row.dataset.id, mine = row.querySelector(".text").value;
+	if (!docs.has(id)) return endEdit(row);
+	if (mine === row.dataset.base) return endEdit(row);
+	await put(row, row.dataset.baseRev, { ...docs.get(id).body, text: mine, by: myName() }, row.dataset.base);
+}
+
+// put replaces a line if nobody changed it since rev; on 409 it resolves.
+async function put(row, rev, body, base) {
+	const id = row.dataset.id;
+	try {
+		const { data } = await call("PUT", docURL(id), body, { "If-Match": '"' + rev + '"' });
+		docs.set(id, { rev: data.rev, body });
+		endEdit(row);
+	} catch (e) {
+		if (e.status === 409 && e.data?.current?.body) return conflict(row, e.data.current, body, base);
+		endEdit(row);
+		if (e.status === 404 || e.status === 409) { docs.clear(); seq = 0; return pull(); } // deleted meanwhile
+		throw e;
+	}
+}
+
+// conflict: someone saved this line first. If only one side changed the
+// text, keep that side without asking; otherwise let the user choose.
+function conflict(row, cur, mine, base) {
+	docs.set(cur.id, { rev: cur.rev, body: cur.body });
+	if (cur.body.text === base) return put(row, cur.rev, { ...cur.body, text: mine.text, by: mine.by }, base);
+	if (cur.body.text === mine.text) return endEdit(row);
+	row.querySelector(".text").readOnly = true;
+	const box = row.querySelector(".conflict");
+	box.hidden = false;
+	box.innerHTML = "<div>" + esc(cur.body.by || "Someone") + " changed this line while you were editing.</div>" +
+		"<div>Theirs:</div><q></q><div>Yours:</div><q></q>" +
+		'<button type="button" data-pick="theirs">Keep theirs</button><button type="button" data-pick="mine">Use mine</button><button type="button" data-pick="both">Keep both</button>';
+	const [theirsQ, mineQ] = box.querySelectorAll("q");
+	theirsQ.textContent = cur.body.text;
+	mineQ.textContent = mine.text;
+	box.onclick = e => {
+		const pick = e.target.dataset?.pick;
+		if (!pick) return;
+		box.onclick = null;
+		row.querySelector(".text").value = cur.body.text;
+		if (pick === "theirs") endEdit(row);
+		if (pick === "mine") put(row, cur.rev, { ...cur.body, text: mine.text, by: mine.by }, cur.body.text).catch(report);
+		if (pick === "both") { endEdit(row); create(mine.text, cur.body.t + 0.001).catch(report); }
+	};
+}
+
+async function create(text, t) {
+	const b = new Uint8Array(6);
+	crypto.getRandomValues(b);
+	const id = Date.now().toString(36) + "-" + [...b].map(x => x.toString(16).padStart(2, "0")).join("");
+	const body = { text, by: myName(), t };
+	const { data } = await call("PUT", docURL(id), body, { "If-None-Match": "*" });
+	docs.set(id, { rev: data.rev, body });
+	render();
+}
+
+async function remove(id) {
+	const doc = docs.get(id);
+	if (!doc) return;
+	try {
+		await call("DELETE", docURL(id), undefined, { "If-Match": '"' + doc.rev + '"' });
+		docs.delete(id);
+		render();
+	} catch (e) {
+		if (e.status !== 409) throw e;
+		if (e.data?.current?.body) docs.set(id, { rev: e.data.current.rev, body: e.data.current.body });
+		render();
+		el("status").textContent = "Someone changed that line, so it was not deleted.";
+	}
+}
+
+async function addDraft() {
+	const lines = el("draft").value.split("\n").map(s => s.trim()).filter(Boolean);
+	el("add").disabled = true;
+	try {
+		while (lines.length) {
+			await create(lines[0], Date.now());
+			lines.shift();
+		}
+	} finally {
+		el("draft").value = lines.join("\n"); // keeps the lines that were not saved
+		el("add").disabled = false;
+	}
+}
+
+function report(e) {
+	if (e instanceof DataError && e.status === 404) return setError("Shared data is not available for this page. The owner may have turned it off, or your access ended. Reload the page to try again.");
+	el("status").textContent = "Not saved: " + (e.data?.error || e.message);
+}
+const esc = s => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const myName = () => el("name").value.trim() || "anonymous";
+
+el("name").value = localStorage.getItem("transcript-name") || "";
+el("name").addEventListener("change", () => localStorage.setItem("transcript-name", el("name").value.trim()));
+el("add").addEventListener("click", () => addDraft().catch(report));
+el("draft").addEventListener("keydown", e => {
+	if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) addDraft().catch(report);
+});
+
+// Dictation is optional. The browser turns speech into text; only text is stored.
+const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (Speech) {
+	const btn = el("dictate");
+	let rec = null;
+	btn.hidden = false;
+	btn.addEventListener("click", () => {
+		if (rec) return rec.stop();
+		rec = new Speech();
+		rec.continuous = true;
+		rec.lang = navigator.language;
+		rec.onresult = e => {
+			for (let i = e.resultIndex; i < e.results.length; i++) {
+				if (e.results[i].isFinal) create(e.results[i][0].transcript.trim(), Date.now()).catch(report);
+			}
+		};
+		rec.onerror = e => { el("status").textContent = "Dictation stopped: " + e.error; };
+		rec.onend = () => { rec = null; btn.textContent = "Dictate"; };
+		rec.start();
+		btn.textContent = "Stop";
+	});
+}
+
+poll();
+</script>
+</body>
+</html>
