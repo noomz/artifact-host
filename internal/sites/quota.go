@@ -80,29 +80,18 @@ func (h *Host) quotas(ctx context.Context, owners []domain.ProjectOwner) ([]doma
 	if err != nil {
 		return nil, err
 	}
-	bytes, err := h.Data.SiteBytes(ctx)
-	if err != nil {
-		return nil, err
-	}
-	ids := make([]domain.SiteID, 0, len(bytes))
-	for id := range bytes {
-		ids = append(ids, id)
-	}
-	ownerOf, err := h.Meta.SiteOwners(ctx, ids)
-	if err != nil {
-		return nil, err
-	}
-	data := map[domain.ProjectOwner]int64{}
-	for id, n := range bytes {
-		if o, ok := ownerOf[id]; ok {
-			data[o] += n
-		}
-	}
+	// Only the owners asked about: the work grows with their sites, not
+	// with every site on the server.
 	for i, q := range qs {
-		if q.Usage != nil {
-			u := *q.Usage + data[q.Owner]
-			qs[i].Usage = &u
+		if q.Usage == nil {
+			continue
 		}
+		data, err := h.ownerDataBytes(ctx, q.Owner)
+		if err != nil {
+			return nil, err
+		}
+		u := *q.Usage + data
+		qs[i].Usage = &u
 	}
 	return qs, nil
 }

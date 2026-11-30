@@ -107,6 +107,10 @@ type Commit struct {
 	Parent domain.NodeID
 	// Thumbnails "" keeps the setting.
 	Thumbnails domain.Thumbnails
+	// Data nil keeps the site's data switch. Set here, the switch changes
+	// with the version that goes live, so concurrent publishes apply it in
+	// commit order.
+	Data *bool
 }
 
 // CommitVersion marks an uploading version committed and makes it the site's
@@ -145,8 +149,8 @@ func (m *DB) CommitVersion(ctx context.Context, site domain.SiteID, ver domain.V
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE sites SET current_version = ?, visibility = ?, team_id = ?, name = COALESCE(?, name) WHERE id = ?`,
-		ver, c.Visibility, nullIfEmpty(string(c.Team)), c.Name, site); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE sites SET current_version = ?, visibility = ?, team_id = ?, name = COALESCE(?, name), data = COALESCE(?, data) WHERE id = ?`,
+		ver, c.Visibility, nullIfEmpty(string(c.Team)), c.Name, c.Data, site); err != nil {
 		return err
 	}
 	if err := refuseExposedGrants(ctx, tx, domain.NodeID(site), now); err != nil {

@@ -512,3 +512,31 @@ func TestOwnerLocksTakeOwnersInOneOrder(t *testing.T) {
 		t.Fatalf("%d owner slots left after every unlock", len(l.owners))
 	}
 }
+
+// The publish switch changes with the version that goes live, in the same
+// commit, so concurrent publishes leave the switch of the last one to commit.
+func TestPublishSetsDataSwitchWithTheVersion(t *testing.T) {
+	h, ada := setup(t)
+	ctx := context.Background()
+	on, off := true, false
+	out, err := h.Publish(ctx, ada, PublishIn{Visibility: domain.VisOwner, Files: html(), Data: &on})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := func(step string, data bool) {
+		t.Helper()
+		s, err := h.Meta.Site(ctx, out.Site)
+		if err != nil || s.Data != data {
+			t.Fatalf("%s: data %v %v, want %v", step, s.Data, err, data)
+		}
+	}
+	want("first publish with data on", true)
+	if _, err := h.Publish(ctx, ada, PublishIn{Site: out.Site, Visibility: domain.VisOwner, Files: html()}); err != nil {
+		t.Fatal(err)
+	}
+	want("republish without the switch", true)
+	if _, err := h.Publish(ctx, ada, PublishIn{Site: out.Site, Visibility: domain.VisOwner, Files: html(), Data: &off}); err != nil {
+		t.Fatal(err)
+	}
+	want("republish with data off", false)
+}

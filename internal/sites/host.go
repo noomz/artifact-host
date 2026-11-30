@@ -117,7 +117,7 @@ func (h *Host) Publish(ctx context.Context, actor domain.Principal, in PublishIn
 		return PublishOut{}, err
 	}
 
-	commit := meta.Commit{Visibility: vis, Team: team, Name: in.Name}
+	commit := meta.Commit{Visibility: vis, Team: team, Name: in.Name, Data: in.Data}
 	siteID := in.Site
 	if existing != nil {
 		// CommitVersion enforces V6 too. Checking here refuses before any
@@ -151,11 +151,6 @@ func (h *Host) Publish(ctx context.Context, actor domain.Principal, in PublishIn
 			h.forgetRefused(ctx, siteID, err)
 		}
 		return PublishOut{}, err
-	}
-	if in.Data != nil {
-		if err := h.Meta.SetSiteData(ctx, siteID, *in.Data); err != nil {
-			return PublishOut{}, err
-		}
 	}
 	return PublishOut{Site: siteID, Version: ver}, nil
 }

@@ -150,34 +150,6 @@ WHERE p.kind = 'project' AND p.`+col+` = ? AND a.kind = 'artifact'`, id)
 	return scanSiteIDs(rows)
 }
 
-// SiteOwners maps each of sites that exists to its owner.
-func (m *DB) SiteOwners(ctx context.Context, sites []domain.SiteID) (map[domain.SiteID]domain.ProjectOwner, error) {
-	ids, err := json.Marshal(sites)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := m.sql.QueryContext(ctx, `SELECT a.id, p.owner_user_id, p.owner_team_id
-FROM json_each(?) j JOIN nodes a ON a.id = j.value AND a.kind = 'artifact' JOIN nodes p ON p.id = a.project_id`, string(ids))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[domain.SiteID]domain.ProjectOwner{}
-	for rows.Next() {
-		var id domain.SiteID
-		var user, team sql.NullString
-		if err := rows.Scan(&id, &user, &team); err != nil {
-			return nil, err
-		}
-		if user.Valid {
-			out[id] = domain.UserOwner(domain.UserID(user.String))
-		} else {
-			out[id] = domain.TeamOwner(domain.TeamID(team.String))
-		}
-	}
-	return out, rows.Err()
-}
-
 // ExistingSites returns those of sites that have a row, deleting or not.
 func (m *DB) ExistingSites(ctx context.Context, sites []domain.SiteID) ([]domain.SiteID, error) {
 	ids, err := json.Marshal(sites)
