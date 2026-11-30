@@ -426,3 +426,51 @@ func TestInterruptedRenderFailsAfterThreeTries(t *testing.T) {
 		t.Fatalf("failed job retried: %v %v", worked, err)
 	}
 }
+
+// V18: moving an artifact, or a folder holding one, out from under an
+// ancestor with thumbnails off redraws what was skipped.
+func TestMoveOutOfAnOffFolderRequeuesSkippedJobs(t *testing.T) {
+	h, ada := setup(t)
+	ctx := context.Background()
+	h.Renderer = &fakeRenderer{}
+	work := mustProject(t, h, ada, "Work")
+	off := mustFolder(t, h, ada, work.ID, "", "Off")
+	inner := mustFolder(t, h, ada, work.ID, off.ID, "Inner")
+	if err := h.SetThumbnails(ctx, ada, off.ID, domain.KindFolder, domain.ThumbsOff); err != nil {
+		t.Fatal(err)
+	}
+	art, err := h.Publish(ctx, ada, PublishIn{Visibility: domain.VisOwner, Project: work.ID, Folder: off.ID, Files: page("a")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nested, err := h.Publish(ctx, ada, PublishIn{Visibility: domain.VisOwner, Project: work.ID, Folder: inner.ID, Files: page("b")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := h.thumbOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, v := range []domain.VersionID{art.Version, nested.Version} {
+		if s := jobState(t, h, v); s != domain.ThumbSkipped {
+			t.Fatalf("job under an off folder %s, want skipped", s)
+		}
+	}
+	if err := h.Move(ctx, ada, domain.NodeID(art.Site), domain.KindArtifact, work.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Move(ctx, ada, inner.ID, domain.KindFolder, work.ID); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if worked, err := h.thumbOnce(ctx); err != nil || !worked {
+			t.Fatalf("after move: %v %v", worked, err)
+		}
+	}
+	for _, v := range []domain.VersionID{art.Version, nested.Version} {
+		if s := jobState(t, h, v); s != domain.ThumbDone {
+			t.Fatalf("job after the move %s, want done", s)
+		}
+	}
+}

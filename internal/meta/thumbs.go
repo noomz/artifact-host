@@ -197,6 +197,17 @@ func (m *DB) SetThumbnails(ctx context.Context, id domain.NodeID, t domain.Thumb
 	if _, err := tx.ExecContext(ctx, `UPDATE nodes SET thumbnails = ? WHERE id = ?`, t, id); err != nil {
 		return err
 	}
+	if err := requeueSkippedThumbs(ctx, tx, id, now); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// requeueSkippedThumbs moves the skipped jobs of current versions in id's
+// subtree back to pending, for a change that may turn their setting on: a
+// new setting, or a move under another ancestor. The worker skips again any
+// whose setting is still off.
+func requeueSkippedThumbs(ctx context.Context, tx *sql.Tx, id domain.NodeID, now time.Time) error {
 	rows, err := tx.QueryContext(ctx, subtreeIDs+`SELECT j.version_id FROM down
 JOIN sites s ON s.id = down.id JOIN thumb_jobs j ON j.version_id = s.current_version WHERE j.state = ?`, id, domain.ThumbSkipped)
 	if err != nil {
@@ -211,5 +222,5 @@ JOIN sites s ON s.id = down.id JOIN thumb_jobs j ON j.version_id = s.current_ver
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }

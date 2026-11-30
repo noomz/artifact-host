@@ -307,7 +307,8 @@ func (m *DB) RenameNode(ctx context.Context, id domain.NodeID, name string) erro
 // project, a move into another owner's project, and a folder depth past
 // MaxFolderDepth; with ErrConflict a move of or into a node being deleted;
 // and with ErrGrantExposed a move that leaves a granted artifact in the
-// moved subtree effectively public (V6).
+// moved subtree effectively public (V6). A move can turn thumbnails on for
+// the subtree, so it requeues its skipped thumbnail jobs.
 func (m *DB) MoveNode(ctx context.Context, id, parent domain.NodeID, now time.Time) error {
 	tx, err := m.sql.BeginTx(ctx, nil)
 	if err != nil {
@@ -318,6 +319,9 @@ func (m *DB) MoveNode(ctx context.Context, id, parent domain.NodeID, now time.Ti
 		return err
 	}
 	if err := refuseExposedGrants(ctx, tx, id, now); err != nil {
+		return err
+	}
+	if err := requeueSkippedThumbs(ctx, tx, id, now); err != nil {
 		return err
 	}
 	return tx.Commit()
