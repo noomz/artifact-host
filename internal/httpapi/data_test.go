@@ -9,7 +9,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -46,14 +45,7 @@ func (d *dataFixture) dataOn(site domain.SiteID, on bool) {
 // unlimited lets every request through the rate gate, for tests of other
 // rules that make many requests.
 func (d *dataFixture) unlimited() {
-	var mu sync.Mutex
-	at := time.Now()
-	d.srv.dataGate.now = func() time.Time {
-		mu.Lock()
-		defer mu.Unlock()
-		at = at.Add(time.Minute)
-		return at
-	}
+	d.srv.dataGate.now = unlimitedClock()
 }
 
 func origin(site domain.SiteID) string { return "https://" + hostOf(site) }

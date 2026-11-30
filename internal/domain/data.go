@@ -117,6 +117,20 @@ func ExpectAbsent() Expect        { return Expect{absent: true} }
 func ExpectRev(r Rev) Expect      { return Expect{rev: r} }
 func (e Expect) Rev() (Rev, bool) { return e.rev, !e.absent }
 
+// DataUsage is what a site's data holds now (I.dataowner): live bytes and
+// docs, and each collection with a live doc, by name.
+type DataUsage struct {
+	Bytes       int64
+	Docs        int64
+	Collections []CollectionUsage
+}
+
+type CollectionUsage struct {
+	Name  Collection
+	Docs  int64
+	Bytes int64
+}
+
 // Doc is a live doc with its body.
 type Doc struct {
 	ID        DocID

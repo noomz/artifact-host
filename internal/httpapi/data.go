@@ -79,7 +79,7 @@ func (s *Server) dataViewer(r *http.Request) (domain.SiteID, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	if n := chain[0]; n.Kind != domain.KindArtifact || n.State != domain.StateLive || site.Current == "" || !site.Data || domain.EffectivePublic(chain) {
+	if !dataOpen(site, chain) {
 		return "", "", domain.ErrNotFound
 	}
 	// The same grant gate as the page (serveContent), so data access can
@@ -99,6 +99,13 @@ func (s *Server) dataViewer(r *http.Request) (domain.SiteID, string, error) {
 		return "", "", domain.ErrNotFound
 	}
 	return site.ID, hex.EncodeToString(session), nil
+}
+
+// dataOpen is V1: the site is live with a version, its data is on, and it
+// is not effectively public.
+func dataOpen(site domain.Site, chain []domain.Node) bool {
+	n := chain[0]
+	return n.Kind == domain.KindArtifact && n.State == domain.StateLive && site.Current != "" && site.Data && !domain.EffectivePublic(chain)
 }
 
 // serveData runs one doc API request on site's data. rest is the path after
@@ -366,6 +373,10 @@ func writeDataErr(w http.ResponseWriter, err error) {
 		writeDataJSON(w, http.StatusPreconditionRequired, map[string]string{"error": "precondition_required"})
 	case errors.Is(err, domain.ErrInvalid):
 		writeDataJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid"})
+	case errors.Is(err, domain.ErrUnauthorized):
+		writeDataJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+	case errors.Is(err, domain.ErrForbidden):
+		writeDataJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 	default:
 		writeDataJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
 	}

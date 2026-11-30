@@ -55,13 +55,13 @@ Every PR: `go test -p 2 -race -count=1 -timeout 300s ./...` passes, `go vet ./..
 
 ## D4 owner API, CLI, admin (T4)
 
-- [ ] Depends: D3
-- [ ] Files: `internal/httpapi/data.go`, `internal/httpapi/server.go`, `internal/httpapi/admin.go`, `internal/cli/data.go`, `internal/cli/cli.go`
-- [ ] Change: I.dataowner, I.cli, I.admin; `PATCH /v1/sites/{id}` accepts `data`; `ah publish --data on`
-- [ ] Result: `ah data on`, write from a page, `ah data export` returns the doc, `ah data clear` frees quota
-- [ ] Unit: owner, team writer, team reader, outsider on every owner route; export streams NDJSON past one page; admin clear needs CSRF
-- [ ] Live: CLI against local stack end to end
-- [ ] Perf: n/a
+- [x] Depends: D3
+- [x] Files: `internal/httpapi/dataowner.go` (new), `internal/httpapi/data.go` (`dataOpen` shared with D3), `internal/httpapi/server.go`, `internal/httpapi/admin.go` and `templates/dashboard.html`, `internal/sites/data.go`, `internal/sites/host.go` (`PublishIn.Data`), `internal/meta/datadb.go` (`Usage`, `ClearSite`), `internal/domain/data.go`, `internal/cli/data.go` (new), `internal/cli/cli.go`, `scripts/data-owner-live.sh` (new), tests. No migration.
+- [x] Change: I.dataowner, I.cli, I.admin; `PATCH /v1/sites/{id}` accepts `data`; `ah publish --data on` sends `Site-Data`, checked before the upload. Status, export, and clear need the right to change the site (`CanWrite`: project owner, owning-team member, admin) and ignore the switch and visibility. The bearer doc routes need V1 and `Access` with the bearer, else the one 404; a write also needs `CanWrite`, else 403; the data gate keys them by user. Clear deletes rows in chunks under the owner lock, each chunk lowering the site's totals, then takes the next seq as `purged_seq`, so every poller gets 410 and reloads (no tombstones). Export reads one list page, then each doc, so it never holds the data DB's one connection while writing to the client; a failure mid-stream aborts the response.
+- [x] Result: `ah data on`, write from a page, `ah data export` returns the doc, `ah data clear` frees quota (live, below)
+- [x] Unit: owner, team writer, team reader, outsider on every owner route (`TestOwnerDataRoles`); data off and public (`TestOwnerDataSwitchAndPublic`); export streams NDJSON past one page (`TestOwnerDataExportPastOnePage`); clear frees quota, keeps seq rising, sends pollers to 410 (`TestOwnerDataClear`, `TestClearSiteChunks` with chunk 1 and 2); admin clear needs CSRF (`TestAdminPOSTRoutesRequireCSRF` now lists the route and compares data bytes; `TestAdminClearData`); CLI end to end and a cut-off export exiting 1 (`TestDataCommand`, `TestDataExportCutOff`); a bad `Site-Data` or `data` value changes nothing. Each new guard was broken on purpose and its test failed (CanWrite on writes, V1 on bearer routes, write right on status, `purged_seq` bump, per-chunk byte decrement, `post` helper, export paging, CLI copy error).
+- [x] Live: `scripts/data-owner-live.sh` (ah + MinIO on 19410, ah on 19411): publish `--data on`, a password session writes from the page, a bearer writes on `/v1`, export and `--collection`, quota usage grows by the status bytes, clear returns it to the value before, the page's old `since` gets 410, `data off` gives the page 404 while status still answers: 16 checks pass
+- [x] Perf: n/a
 
 ## D5 lifecycle (T5)
 

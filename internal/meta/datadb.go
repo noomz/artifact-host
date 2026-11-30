@@ -402,6 +402,100 @@ func (d *DataDB) PurgeTombstones(ctx context.Context, cutoff time.Time, limit in
 	return len(purge), tx.Commit()
 }
 
+// Usage reads a site's live bytes and docs and its collections. A site that
+// never had data has none.
+func (d *DataDB) Usage(ctx context.Context, site domain.SiteID) (domain.DataUsage, error) {
+	var u domain.DataUsage
+	err := d.sql.QueryRowContext(ctx, `SELECT bytes, docs FROM data_sites WHERE site_id = ?`, site).Scan(&u.Bytes, &u.Docs)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return domain.DataUsage{}, err
+	}
+	rows, err := d.sql.QueryContext(ctx, `SELECT collection, count(*), sum(bytes) FROM data_docs
+WHERE site_id = ? AND deleted = 0 GROUP BY collection ORDER BY collection`, site)
+	if err != nil {
+		return domain.DataUsage{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		var c domain.CollectionUsage
+		if err := rows.Scan(&name, &c.Docs, &c.Bytes); err != nil {
+			return domain.DataUsage{}, err
+		}
+		if c.Name, err = domain.ParseCollection(name); err != nil {
+			return domain.DataUsage{}, err
+		}
+		u.Collections = append(u.Collections, c)
+	}
+	return u, rows.Err()
+}
+
+// ClearSite deletes a site's docs, or with c one collection's, tombstones
+// included, up to chunk rows per transaction. Each chunk lowers the site's
+// totals in its own transaction, so a clear cut short leaves them right and
+// the freed bytes count at once (V7). It writes no tombstones: a last
+// transaction takes the site's next seq and raises purged_seq to it, so a
+// feed asked for any earlier seq is ErrResync and every poller reloads its
+// list (V5). The site's row stays, so seq never goes back. The caller holds
+// the owner's lock, so no write lands between chunks.
+func (d *DataDB) ClearSite(ctx context.Context, site domain.SiteID, c *domain.Collection, chunk int) error {
+	sel, args := `SELECT rowid FROM data_docs WHERE site_id = ? LIMIT ?`, []any{site, chunk}
+	if c != nil {
+		sel, args = `SELECT rowid FROM data_docs WHERE site_id = ? AND collection = ? LIMIT ?`, []any{site, c.String(), chunk}
+	}
+	for {
+		n, err := d.clearChunk(ctx, site, sel, args)
+		if err != nil {
+			return err
+		}
+		if n < chunk {
+			break
+		}
+	}
+	_, err := d.sql.ExecContext(ctx, `UPDATE data_sites SET purged_seq = next_seq, next_seq = next_seq + 1 WHERE site_id = ?`, site)
+	return err
+}
+
+// clearChunk deletes the rows sel picks and takes their bytes and live docs
+// off the site's totals, in one transaction.
+func (d *DataDB) clearChunk(ctx context.Context, site domain.SiteID, sel string, args []any) (int, error) {
+	tx, err := d.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, `DELETE FROM data_docs WHERE rowid IN (`+sel+`) RETURNING bytes, deleted`, args...)
+	if err != nil {
+		return 0, err
+	}
+	var n int
+	var bytes, live int64
+	for rows.Next() {
+		var b int64
+		var deleted bool
+		if err := rows.Scan(&b, &deleted); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		n++
+		bytes += b
+		if !deleted {
+			live++
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	if n == 0 {
+		return 0, nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE data_sites SET bytes = bytes - ?, docs = docs - ? WHERE site_id = ?`, bytes, live, site); err != nil {
+		return 0, err
+	}
+	return n, tx.Commit()
+}
+
 // DataSites lists up to limit site ids with data, after after, by id.
 func (d *DataDB) DataSites(ctx context.Context, after domain.SiteID, limit int) ([]domain.SiteID, error) {
 	rows, err := d.sql.QueryContext(ctx, `SELECT site_id FROM data_sites WHERE site_id > ? ORDER BY site_id LIMIT ?`, after, limit)

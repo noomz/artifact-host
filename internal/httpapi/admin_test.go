@@ -121,6 +121,10 @@ func adminFixture(t *testing.T, s *Server, base, admin string) (routes []string,
 	if err := s.Host.Meta.SetSitePassword(ctx, domain.SitePassword{ID: "p1", Site: sites[0].ID, Hash: testArgon}); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.Host.Meta.SetSiteData(ctx, sites[0].ID, true); err != nil {
+		t.Fatal(err)
+	}
+	putDoc(t, s, string(sites[0].ID), "notes", "a", `{"n":"seed"}`)
 	now := time.Now()
 	link := domain.SiteLink{ID: "l1", Site: sites[0].ID, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}
 	if err := s.Host.Meta.CreateSiteLink(ctx, link, TokenHash("fixture-link")); err != nil {
@@ -135,6 +139,7 @@ func adminFixture(t *testing.T, s *Server, base, admin string) (routes []string,
 		"/admin/teams/t1/members/" + created.ID + "/delete",
 		"/admin/sites/" + string(sites[0].ID) + "/password/delete",
 		"/admin/sites/" + string(sites[0].ID) + "/links/l1/delete",
+		"/admin/sites/" + string(sites[0].ID) + "/data/clear",
 		"/admin/sites/" + string(sites[0].ID) + "/delete",
 		"/admin/quotas/team/t1",
 		"/admin/teams/t1/delete",
@@ -162,7 +167,11 @@ func adminState(t *testing.T, s *Server) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state := fmt.Sprint(users, teams, members, sites)
+	data, err := s.Host.Data.SiteBytes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := fmt.Sprint(users, teams, members, sites, data)
 	for _, site := range sites {
 		access, err := s.Host.Grants(ctx, site.ID)
 		if err != nil {

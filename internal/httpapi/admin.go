@@ -51,7 +51,12 @@ type siteView struct {
 	// Path is the site's project and folders, top first, joined by " / ".
 	Path string
 	Tags []domain.Tag
+	// DataBytes is the site's live data bytes (site-data I.admin).
+	DataBytes int64
 }
+
+// DataSize is DataBytes for the dashboard.
+func (v siteView) DataSize() string { return formatBytes(v.DataBytes) }
 
 type dashData struct {
 	Users  []domain.User
@@ -84,6 +89,7 @@ func (s *Server) mountAdmin(mux *http.ServeMux) {
 	post("/admin/teams/{id}/members", s.adminAddMember)
 	post("/admin/teams/{id}/members/{uid}/delete", s.adminRemoveMember)
 	post("/admin/sites/{id}/delete", s.adminDeleteSite)
+	post("/admin/sites/{id}/data/clear", s.adminClearData)
 	post("/admin/sites/{id}/password/delete", s.adminClearPassword)
 	post("/admin/sites/{id}/links/{link_id}/delete", s.adminRevokeLink)
 	post("/admin/quotas/{kind}/{id}", s.adminSetQuota)
@@ -303,6 +309,18 @@ func (s *Server) adminDeleteSite(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/admin", http.StatusSeeOther)
 }
 
+// adminClearData deletes all of a site's data, as its owner can.
+func (s *Server) adminClearData(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
+	if err := s.Host.ClearData(r.Context(), domain.Principal{Admin: true}, domain.SiteID(r.PathValue("id")), nil); err != nil {
+		s.adminErr(w, r, "bad_form")
+		return
+	}
+	http.Redirect(w, r, "/admin", http.StatusSeeOther)
+}
+
 func (s *Server) adminClearPassword(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdmin(w, r) {
 		return
@@ -359,6 +377,10 @@ func (s *Server) loadDash(r *http.Request) (dashData, error) {
 	if err != nil {
 		return dashData{}, err
 	}
+	dataBytes, err := s.Host.Data.SiteBytes(ctx)
+	if err != nil {
+		return dashData{}, err
+	}
 	now := time.Now()
 	views := make([]siteView, 0, len(sites))
 	for _, site := range sites {
@@ -374,7 +396,7 @@ func (s *Server) loadDash(r *http.Request) (dashData, error) {
 		if err != nil {
 			return dashData{}, err
 		}
-		views = append(views, siteView{Site: site, HasPassword: access.HasPassword, Links: links, Thumb: thumbs[site.ID], Path: path, Tags: tags[domain.NodeID(site.ID)]})
+		views = append(views, siteView{Site: site, HasPassword: access.HasPassword, Links: links, Thumb: thumbs[site.ID], Path: path, Tags: tags[domain.NodeID(site.ID)], DataBytes: dataBytes[site.ID]})
 	}
 	quotas, err := s.quotaViews(r)
 	if err != nil {

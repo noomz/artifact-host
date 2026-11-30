@@ -28,7 +28,7 @@ Why a CSRF guard although cookie is `__Host-`, `SameSite=Lax`: every content hos
   - `POST /__ah/data/{c}` create with server id.
   - `DELETE /__ah/data/{c}/{id}` with `If-Match: "rev"`; leaves tombstone.
   - Errors: 409 `conflict` with current `{id,rev,body}` on stale rev or create over existing; 404 when data off, site public, no access, or no doc (indistinguishable); 413 `quota_exceeded` / `too_large`; 429 + `Retry-After`.
-- `I.dataowner`: bearer, owner or team writer. `PATCH /v1/sites/{id}` `{"data":"on|off"}`. `GET /v1/sites/{id}/data` usage, doc count, collections. `GET /v1/sites/{id}/data/export` NDJSON of live docs. `DELETE /v1/sites/{id}/data[?collection=c]` clears. Same read/write doc routes as I.data under `/v1/sites/{id}/data/{c}/...` for agents and scripts.
+- `I.dataowner`: bearer, owner or team writer. `PATCH /v1/sites/{id}` `{"data":"on|off"}`. `GET /v1/sites/{id}/data` usage, doc count, collections. `GET /v1/sites/{id}/data/export` NDJSON of live docs. `DELETE /v1/sites/{id}/data[?collection=c]` clears and returns the status. Clear writes no tombstones: it deletes the rows, frees their bytes, and takes the next seq as `purged_seq`, so every poller of the site, any collection, gets 410 and reloads. Status, export, and clear answer whatever the switch and visibility say. Same read/write doc routes as I.data under `/v1/sites/{id}/data/{c}/...` for agents and scripts: read needs `Access` with the bearer, write needs owner or team writer (403 for a reader). `GET .../data/export` shadows listing a collection named `export` on `/v1`; its docs stay reachable by id and in the export.
 - `I.cli`: `ah data on|off SITE_ID`, `ah data status SITE_ID`, `ah data export SITE_ID [--collection C] > file`, `ah data clear SITE_ID [--collection C]`. `ah publish --data on`.
 - `I.admin`: `/admin` site list shows data on/off and bytes; admin can clear a site's data.
 - No JS helper served by ah (user 2026-11-30). README and skill carry a short fetch snippet (list, get, put with `If-Match`, poll `since`).
@@ -56,7 +56,7 @@ Why a CSRF guard although cookie is `__Host-`, `SameSite=Lax`: every content hos
 | T1 | x | Schema: main DB `sites.data` on/off (migration id 70). Data DB `site-data.db` with own migration list from 1: `data_docs` (site, collection, id, rev, seq, body, bytes, updated_at, deleted), per-site seq and byte totals. `install-proxy-a.sh` backs up `site-data.db*` with main DB | V4,V6,V12 |
 | T2 | x | Domain + meta: CAS writes, feed, tombstone purge, orphan sweep, per-owner quota lock shared with version admission, usage incl. data | V4,V5,V7,V11 |
 | T3 | x | Content-host `/__ah/data` routes, CSRF guard, rate limits, headers | V1,V2,V3,V8,V10,I.data |
-| T4 | . | Owner API, CLI `ah data`, `--data` on publish, /admin column + clear | I.dataowner,I.cli,I.admin |
+| T4 | x | Owner API, CLI `ah data`, `--data` on publish, /admin column + clear | I.dataowner,I.cli,I.admin |
 | T5 | x | Lifecycle: delete, move, visibility→public, password/link revoke | V1,V2,V11 |
 | T6 | . | Docs (README, skill, fetch snippet), demo transcript page, live check on proxy-a (user go) | V13,I.js |
 

@@ -24,7 +24,7 @@ import (
 
 func Main(args []string) int {
 	if len(args) < 1 {
-		fmt.Fprintln(os.Stderr, "usage: ah serve|publish|list|search|rename|project|folder|move|tag|password|link|access|quota|user|team|admin")
+		fmt.Fprintln(os.Stderr, "usage: ah serve|publish|list|search|rename|project|folder|move|tag|password|link|access|data|quota|user|team|admin")
 		return 2
 	}
 	switch args[0] {
@@ -52,6 +52,8 @@ func Main(args []string) int {
 		return cmdLink(args[1:])
 	case "access":
 		return cmdAccess(args[1:])
+	case "data":
+		return cmdData(args[1:])
 	case "quota":
 		return cmdQuota(args[1:])
 	case "user":
@@ -174,6 +176,7 @@ func cmdPublish(args []string) int {
 	folder := fs.String("folder", "", "folder id in --project")
 	thumbOn := fs.Bool("thumbnail", false, "render a thumbnail of this artifact")
 	thumbOff := fs.Bool("no-thumbnail", false, "do not render a thumbnail of this artifact")
+	data := fs.String("data", "", "on|off: turn shared site data on or off (default: off for a new site, unchanged for --site)")
 	base := fs.String("url", os.Getenv("ARTIFACT_HOST_URL"), "server URL")
 	token := fs.String("token", os.Getenv("ARTIFACT_HOST_TOKEN"), "user token")
 	if err := fs.Parse(args); err != nil {
@@ -188,6 +191,10 @@ func cmdPublish(args []string) int {
 	}
 	if *thumbOn && *thumbOff {
 		fmt.Fprintln(os.Stderr, "publish takes --thumbnail or --no-thumbnail, not both")
+		return 2
+	}
+	if *data != "" && *data != "on" && *data != "off" {
+		fmt.Fprintln(os.Stderr, "publish --data takes on or off")
 		return 2
 	}
 	body, err := tarDir(*dir)
@@ -226,6 +233,9 @@ func cmdPublish(args []string) int {
 	}
 	if *thumbOff {
 		req.Header.Set("Thumbnails", "off")
+	}
+	if *data != "" {
+		req.Header.Set("Site-Data", *data)
 	}
 	return dump(req)
 }

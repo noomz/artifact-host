@@ -126,7 +126,7 @@
   <section>
     <h2>Sites</h2>
     <table>
-      <thead><tr><th></th><th>Name</th><th>Path</th><th>Tags</th><th>ID</th><th>Visibility</th><th>Owner</th><th>Team</th><th>Access</th><th></th></tr></thead>
+      <thead><tr><th></th><th>Name</th><th>Path</th><th>Tags</th><th>ID</th><th>Visibility</th><th>Owner</th><th>Team</th><th>Access</th><th>Data</th><th></th></tr></thead>
       <tbody>
       {{range .Sites}}
         <tr>
@@ -149,11 +149,15 @@
             {{if and (not .HasPassword) (not .Links)}}<span class="muted">None</span>{{end}}
           </td>
           <td>
+            {{if .Data}}on{{else}}<span class="muted">off</span>{{end}} · {{.DataSize}}
+            {{if gt .DataBytes 0}}<form class="inline" method="post" action="/admin/sites/{{.ID}}/data/clear" onsubmit="return confirm('Clear all data of this site?')"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger" type="submit">Clear data</button></form>{{end}}
+          </td>
+          <td>
             <form class="inline" method="post" action="/admin/sites/{{.ID}}/delete" onsubmit="return confirm('Delete site?')"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger" type="submit">Delete</button></form>
           </td>
         </tr>
       {{else}}
-        <tr><td colspan="10" class="muted">No sites</td></tr>
+        <tr><td colspan="11" class="muted">No sites</td></tr>
       {{end}}
       </tbody>
     </table>

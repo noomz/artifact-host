@@ -2,6 +2,7 @@ package sites
 
 import (
 	"context"
+	"errors"
 
 	"github.com/noomz/artifact-host/internal/domain"
 	"github.com/noomz/artifact-host/internal/meta"
@@ -60,6 +61,104 @@ func (h *Host) ListDocs(ctx context.Context, site domain.SiteID, c domain.Collec
 // since is older than the oldest kept tombstone.
 func (h *Host) DocFeed(ctx context.Context, site domain.SiteID, c domain.Collection, since domain.Seq) (domain.FeedPage, error) {
 	return h.Data.Feed(ctx, site, c, since)
+}
+
+// The owner API (I.dataowner). Each checks that actor may write the site,
+// as for any other change to it: its project's owner, or admin. None looks
+// at the data switch or visibility, so an owner can always see, export, and
+// clear what the site holds.
+
+// SetData turns the site's data switch on or off.
+func (h *Host) SetData(ctx context.Context, actor domain.Principal, site domain.SiteID, on bool) error {
+	if _, err := h.node(ctx, actor, domain.NodeID(site), domain.KindArtifact, toWrite); err != nil {
+		return err
+	}
+	return h.Meta.SetSiteData(ctx, site, on)
+}
+
+// DataStatus is a site's data switch and usage.
+type DataStatus struct {
+	On bool
+	domain.DataUsage
+}
+
+func (h *Host) DataStatus(ctx context.Context, actor domain.Principal, site domain.SiteID) (DataStatus, error) {
+	if _, err := h.node(ctx, actor, domain.NodeID(site), domain.KindArtifact, toWrite); err != nil {
+		return DataStatus{}, err
+	}
+	s, err := h.Meta.Site(ctx, site)
+	if err != nil {
+		return DataStatus{}, err
+	}
+	u, err := h.Data.Usage(ctx, site)
+	if err != nil {
+		return DataStatus{}, err
+	}
+	return DataStatus{On: s.Data, DataUsage: u}, nil
+}
+
+// ExportDocs calls emit with each live doc of the site, or of collection c
+// when it is not nil, by collection and id. It reads one list page, then one
+// doc, at a time, so it never holds the data DB while emit runs. It is not a
+// snapshot: a doc deleted before its turn is skipped, and each doc is as it
+// stands when read.
+func (h *Host) ExportDocs(ctx context.Context, actor domain.Principal, site domain.SiteID, c *domain.Collection, emit func(domain.Collection, domain.Doc) error) error {
+	if _, err := h.node(ctx, actor, domain.NodeID(site), domain.KindArtifact, toWrite); err != nil {
+		return err
+	}
+	var names []domain.Collection
+	if c != nil {
+		names = []domain.Collection{*c}
+	} else {
+		u, err := h.Data.Usage(ctx, site)
+		if err != nil {
+			return err
+		}
+		for _, cu := range u.Collections {
+			names = append(names, cu.Name)
+		}
+	}
+	for _, name := range names {
+		var after domain.DocID
+		for {
+			page, err := h.Data.ListDocs(ctx, site, name, after)
+			if err != nil {
+				return err
+			}
+			for _, info := range page.Items {
+				doc, err := h.Data.Doc(ctx, site, name, info.ID)
+				if errors.Is(err, domain.ErrNotFound) {
+					continue
+				}
+				if err != nil {
+					return err
+				}
+				if err := emit(name, doc); err != nil {
+					return err
+				}
+			}
+			if page.Next.IsZero() {
+				break
+			}
+			after = page.Next
+		}
+	}
+	return nil
+}
+
+// ClearData deletes the site's docs, or collection c's when it is not nil,
+// under the owner's lock, freeing their bytes at once. Pollers get 410 and
+// reload (see meta.DataDB.ClearSite).
+func (h *Host) ClearData(ctx context.Context, actor domain.Principal, site domain.SiteID, c *domain.Collection) error {
+	if _, err := h.node(ctx, actor, domain.NodeID(site), domain.KindArtifact, toWrite); err != nil {
+		return err
+	}
+	_, unlock, err := h.lockSiteOwner(ctx, site)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return h.Data.ClearSite(ctx, site, c, dropChunk)
 }
 
 // lockSiteOwner takes the lock of the site's owner and returns the owner as

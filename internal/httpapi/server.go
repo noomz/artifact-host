@@ -84,6 +84,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/sites/{id}/links/{link_id}", s.revokeSiteLink)
 	mux.HandleFunc("GET /v1/sites/{id}/access", s.siteAccess)
 	mux.HandleFunc("GET /v1/sites/{id}/thumbnail", s.siteThumbnail)
+	mux.HandleFunc("GET /v1/sites/{id}/data", s.ownerDataStatus)
+	mux.HandleFunc("DELETE /v1/sites/{id}/data", s.ownerDataClear)
+	mux.HandleFunc("GET /v1/sites/{id}/data/export", s.ownerDataExport)
+	mux.HandleFunc("/v1/sites/{id}/data/{path...}", s.ownerDocs)
 	mux.HandleFunc("PUT /v1/sites/{id}/file-tags/{tag}", s.putFileTag)
 	mux.HandleFunc("DELETE /v1/sites/{id}/file-tags/{tag}", s.deleteFileTag)
 	mux.HandleFunc("PUT /v1/nodes/{id}/tags/{tag}", s.putNodeTag)
@@ -186,6 +190,15 @@ func (s *Server) publish(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var data *bool
+	if v := headerOr(r, "Site-Data", "X-Site-Data", ""); v != "" {
+		on, err := parseDataSwitch(v)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		data = &on
+	}
 	files, err := readTarFiles(w, r)
 	if err != nil {
 		writeErr(w, err)
@@ -220,6 +233,7 @@ func (s *Server) publish(w http.ResponseWriter, r *http.Request) {
 		Project:    domain.NodeID(headerOr(r, "Project-Id", "X-Project-Id", "")),
 		Folder:     domain.NodeID(headerOr(r, "Folder-Id", "X-Folder-Id", "")),
 		Thumbnails: thumbs,
+		Data:       data,
 	})
 	if err != nil {
 		writeErr(w, err)
@@ -304,18 +318,22 @@ func containsFold(name, query string) bool {
 	return false
 }
 
-// patchSite moves, sets visibility, and renames the site, in that order, for
-// each field set. A name-only body behaves as it did before folders existed.
-// Unknown fields are ignored, as they always were here.
+// patchSite turns data on or off, then moves, sets visibility, and renames
+// the site, in that order, for each field set. A name-only body behaves as it
+// did before folders existed. Unknown fields are ignored, as they always were
+// here.
 func (s *Server) patchSite(w http.ResponseWriter, r *http.Request) {
 	actor, err := s.principal(r)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	var body nodePatch
+	var body struct {
+		nodePatch
+		Data *string `json:"data"`
+	}
 	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
-	if err := dec.Decode(&body); err != nil || (body.Name == nil && body.Parent == nil && !body.setsVisibility() && body.Thumbnails == nil) || body.OwnerTeam != nil {
+	if err := dec.Decode(&body); err != nil || (body.Data == nil && body.Name == nil && body.Parent == nil && !body.setsVisibility() && body.Thumbnails == nil) || body.OwnerTeam != nil {
 		writeErr(w, domain.ErrInvalid)
 		return
 	}
@@ -324,7 +342,18 @@ func (s *Server) patchSite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.ErrInvalid)
 		return
 	}
-	s.patchNode(w, r, actor, domain.NodeID(r.PathValue("id")), domain.KindArtifact, body)
+	id := domain.NodeID(r.PathValue("id"))
+	if body.Data != nil {
+		on, err := parseDataSwitch(*body.Data)
+		if err == nil {
+			err = s.Host.SetData(r.Context(), actor, domain.SiteID(id), on)
+		}
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
+	s.patchNode(w, r, actor, id, domain.KindArtifact, body.nodePatch)
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {

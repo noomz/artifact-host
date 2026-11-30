@@ -60,6 +60,9 @@ type PublishIn struct {
 	Project    domain.NodeID
 	Folder     domain.NodeID
 	Thumbnails domain.Thumbnails
+	// Data turns the site's data switch on or off once the version is
+	// live; nil keeps it.
+	Data *bool
 }
 
 type PublishOut struct {
@@ -148,6 +151,11 @@ func (h *Host) Publish(ctx context.Context, actor domain.Principal, in PublishIn
 			h.forgetRefused(ctx, siteID, err)
 		}
 		return PublishOut{}, err
+	}
+	if in.Data != nil {
+		if err := h.Meta.SetSiteData(ctx, siteID, *in.Data); err != nil {
+			return PublishOut{}, err
+		}
 	}
 	return PublishOut{Site: siteID, Version: ver}, nil
 }
