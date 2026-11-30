@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"io"
 	"log"
 	"mime"
@@ -148,7 +149,7 @@ func (h *Host) Publish(ctx context.Context, actor domain.Principal, in PublishIn
 	ver, err := h.publishVersion(ctx, siteID, files, commit)
 	if err != nil {
 		if existing == nil {
-			h.forgetRefused(ctx, siteID, err)
+			h.forgetUnpublished(ctx, siteID)
 		}
 		return PublishOut{}, err
 	}
@@ -268,16 +269,39 @@ func (h *Host) openVersion(ctx context.Context, site domain.SiteID, ver domain.V
 }
 
 func (h *Host) DeleteSite(ctx context.Context, id domain.SiteID) error {
+	return h.deleteSite(ctx, id, false)
+}
+
+// forgetUnpublished removes a new artifact whose first publish failed, for
+// whatever reason: its row, its node, and any file the upload left. Publish
+// returned its id to no one, but its node was in the project's tree while
+// the upload ran, so a publish that reached it meanwhile and committed
+// keeps the site. ctx may be the failed request's cancelled one.
+func (h *Host) forgetUnpublished(ctx context.Context, site domain.SiteID) {
+	err := h.deleteSite(context.WithoutCancel(ctx), site, true)
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		log.Printf("remove artifact %s after its first publish failed: %v", site, err)
+	}
+}
+
+// deleteSite deletes a site, or with unpublished only one that has no
+// current version. A delete that stops partway leaves the artifact marked
+// deleting, and the reconciler finishes it.
+func (h *Host) deleteSite(ctx context.Context, id domain.SiteID, unpublished bool) error {
 	if id == "" {
 		return domain.ErrInvalid
 	}
 	unlock := h.locks.lock(id)
 	defer unlock()
-	h.locks.stopUploads(id)
-	h.cancelRender(id)
-	if _, err := h.Meta.Site(ctx, id); err != nil {
+	s, err := h.Meta.Site(ctx, id)
+	if err != nil {
 		return err
 	}
+	if unpublished && s.Current != "" {
+		return nil
+	}
+	h.locks.stopUploads(id)
+	h.cancelRender(id)
 	// Publish, move, and grants refuse a deleting artifact from here on.
 	if _, err := h.Meta.BeginDelete(ctx, domain.NodeID(id), true); err != nil {
 		return err

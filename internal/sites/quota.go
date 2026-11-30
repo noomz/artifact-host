@@ -3,7 +3,6 @@ package sites
 import (
 	"context"
 	"errors"
-	"log"
 
 	"github.com/noomz/artifact-host/internal/domain"
 )
@@ -94,16 +93,4 @@ func (h *Host) quotas(ctx context.Context, owners []domain.ProjectOwner) ([]doma
 		qs[i].Usage = &u
 	}
 	return qs, nil
-}
-
-// forgetRefused removes a new artifact whose first version the quota
-// refused. It has no version and no file in S3, and no caller has its id.
-func (h *Host) forgetRefused(ctx context.Context, site domain.SiteID, err error) {
-	var qe *domain.QuotaError
-	if !errors.As(err, &qe) {
-		return
-	}
-	if err := h.Meta.DeleteSite(context.WithoutCancel(ctx), site); err != nil {
-		log.Printf("remove refused artifact %s: %v", site, err)
-	}
 }
