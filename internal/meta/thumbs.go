@@ -35,6 +35,13 @@ CREATE INDEX thumb_jobs_site ON thumb_jobs (site_id, state);
 	return err
 }
 
+// addThumbAttempts counts the tries of a job the browser lost partway, so a
+// page that takes Chrome down every time ends failed instead of looping.
+func addThumbAttempts(tx *sql.Tx) error {
+	_, err := tx.Exec(`ALTER TABLE thumb_jobs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0`)
+	return err
+}
+
 // moveThumb is the one place a thumbnail job changes state. It refuses a move
 // the domain table forbids, and moves the job only if it is still in from.
 func moveThumb(ctx context.Context, q execer, ver domain.VersionID, from, to domain.ThumbState, reason string, now time.Time) (bool, error) {
@@ -55,6 +62,27 @@ func moveThumb(ctx context.Context, q execer, ver domain.VersionID, from, to dom
 // version.
 func (m *DB) MoveThumb(ctx context.Context, ver domain.VersionID, from, to domain.ThumbState, reason string, now time.Time) (bool, error) {
 	return moveThumb(ctx, m.sql, ver, from, to, reason, now)
+}
+
+// RetryThumb ends one interrupted try of a rendering job: it counts the try
+// and moves the job back to pending, or to failed with reason once it has
+// been tried max times. It returns the state the job moved to, or "" when
+// the job was not rendering.
+func (m *DB) RetryThumb(ctx context.Context, ver domain.VersionID, max int, reason string, now time.Time) (domain.ThumbState, error) {
+	if !domain.CanMoveThumb(domain.ThumbRendering, domain.ThumbPending) || !domain.CanMoveThumb(domain.ThumbRendering, domain.ThumbFailed) {
+		return "", fmt.Errorf("thumbnail %s: a retry is not a legal move", ver)
+	}
+	var to domain.ThumbState
+	err := m.sql.QueryRowContext(ctx, `UPDATE thumb_jobs SET attempts = attempts + 1,
+  state = CASE WHEN attempts + 1 >= ? THEN ? ELSE ? END,
+  error = CASE WHEN attempts + 1 >= ? THEN ? ELSE '' END,
+  state_at = ?
+WHERE version_id = ? AND state = ? RETURNING state`,
+		max, domain.ThumbFailed, domain.ThumbPending, max, reason, now.Unix(), ver, domain.ThumbRendering).Scan(&to)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return to, err
 }
 
 // EnqueueThumbs adds a pending job for the current version of each live

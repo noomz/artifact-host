@@ -30,6 +30,12 @@ const (
 // DefaultTimeout bounds one job (V19).
 const DefaultTimeout = 15 * time.Second
 
+// ErrInterrupted means the browser went away or stopped answering partway
+// through a job: the DevTools connection closed, or the job ran out of time.
+// It wraps domain.ErrUnavailable. Unlike a sidecar that never answered, the
+// page may be the cause, so the worker retries it only a few times.
+var ErrInterrupted = fmt.Errorf("%w: render interrupted", domain.ErrUnavailable)
+
 // OpenFunc reads one file of the version being drawn, by the URL path the
 // page asked for. A missing file is domain.ErrNotFound.
 type OpenFunc func(ctx context.Context, path string) (io.ReadCloser, string, error)
@@ -117,11 +123,12 @@ func New(raw string) (*Renderer, error) {
 // Render draws the page at the root of site's synthetic origin, answering
 // its own requests through open, and returns a PNG of at most Width by
 // Height and MaxPNG bytes. An error wrapping domain.ErrUnavailable means the
-// sidecar did not answer, so the job may be retried.
-func (r *Renderer) Render(ctx context.Context, site domain.SiteID, open OpenFunc) ([]byte, Report, error) {
+// sidecar did not answer, so the job may be retried; one wrapping
+// ErrInterrupted means it was lost partway.
+func (r *Renderer) Render(parent context.Context, site domain.SiteID, open OpenFunc) ([]byte, Report, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, r.Timeout)
+	ctx, cancel := context.WithTimeout(parent, r.Timeout)
 	defer cancel()
 	ws, err := r.browserURL(ctx)
 	if err != nil {
@@ -134,11 +141,15 @@ func (r *Renderer) Render(ctx context.Context, site domain.SiteID, open OpenFunc
 	}
 	j.c = c
 	out, err := j.run(ctx)
+	lost := c.closed() || errors.Is(err, context.DeadlineExceeded)
 	// The job ends here: its requests in flight are cancelled, the browser
 	// context goes with the connection, and no handler outlives the call.
 	cancel()
 	c.close()
 	j.wg.Wait()
+	if err != nil && lost && parent.Err() == nil {
+		err = fmt.Errorf("%w: %v", ErrInterrupted, err)
+	}
 	return out, j.report(), err
 }
 

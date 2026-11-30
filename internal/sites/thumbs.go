@@ -30,6 +30,9 @@ const (
 	// S3 put cannot block the site's publish, delete, and prune, or the
 	// worker. The put gets half, leaving the job's state move time to run.
 	thumbCommitTTL = 30 * time.Second
+	// thumbAttempts is how many times a job the browser lost partway is
+	// tried before it fails.
+	thumbAttempts = 3
 )
 
 // thumbWorker is the thumbnail state a Host keeps in memory. Its zero value
@@ -171,7 +174,9 @@ func (h *Host) startRender(ctx context.Context, job meta.ThumbJob, cancel contex
 // stored only if the version is still committed, its node live, and the
 // setting on; otherwise it is discarded and the job skipped. A job
 // cancelled while its version stays current, whose renderer did not answer,
-// or whose put failed or ran out of time, goes back to pending. ctx carries
+// or whose put failed or ran out of time, goes back to pending. One the
+// browser lost partway goes back to pending thumbAttempts - 1 times, then
+// fails. ctx carries
 // the commit's deadline.
 func (h *Host) commitRender(ctx context.Context, job meta.ThumbJob, shot []byte, renderErr error, cancelled bool) error {
 	unlock := h.locks.lock(job.Site)
@@ -185,7 +190,14 @@ func (h *Host) commitRender(ctx context.Context, job meta.ThumbJob, shot []byte,
 	switch {
 	case !wanted:
 		to = domain.ThumbSkipped
-	case cancelled, errors.Is(renderErr, domain.ErrUnavailable):
+	case cancelled:
+		to, ret = domain.ThumbPending, renderErr
+	case errors.Is(renderErr, render.ErrInterrupted):
+		if _, err := h.Meta.RetryThumb(ctx, job.Version, thumbAttempts, renderErr.Error(), h.now()); err != nil {
+			return err
+		}
+		return renderErr
+	case errors.Is(renderErr, domain.ErrUnavailable):
 		to, ret = domain.ThumbPending, renderErr
 	case renderErr != nil:
 		to, reason = domain.ThumbFailed, renderErr.Error()

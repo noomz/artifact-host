@@ -132,6 +132,17 @@ func (c *conn) call(ctx context.Context, session, method string, params, out any
 	}
 }
 
+// closed reports whether the read loop has stopped: Chrome hung up or sent
+// something unreadable.
+func (c *conn) closed() bool {
+	select {
+	case <-c.done:
+		return true
+	default:
+		return false
+	}
+}
+
 // close ends the connection and waits for the read loop, so no event is
 // delivered after it returns.
 func (c *conn) close() {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -27,6 +28,9 @@ type fakeChrome struct {
 	t    *testing.T
 	reqs []fakeReq
 	shot []byte
+	// hangUp closes the connection when the page navigates, as a browser
+	// that crashes or restarts mid-job does.
+	hangUp bool
 
 	mu       sync.Mutex
 	calls    []call
@@ -120,6 +124,9 @@ func (f *fakeChrome) serve(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		case "Page.navigate":
+			if f.hangUp {
+				return
+			}
 			after = func() {
 				for i, r := range f.reqs {
 					event("s-main", "Fetch.requestPaused", map[string]any{
@@ -349,5 +356,27 @@ func TestNewRendererURL(t *testing.T) {
 		if _, err := New(raw); (err == nil) != ok {
 			t.Errorf("New(%q): err %v, want ok %v", raw, err, ok)
 		}
+	}
+}
+
+// A browser lost mid-job is ErrInterrupted, which the worker retries a few
+// times; a sidecar that never answered is ErrUnavailable alone.
+func TestRenderLostMidJobIsInterrupted(t *testing.T) {
+	f := newFakeChrome(t, nil)
+	f.hangUp = true
+	srv := httptest.NewServer(http.HandlerFunc(f.serve))
+	defer srv.Close()
+	r, err := New(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = r.Render(context.Background(), "abc", nil)
+	if !errors.Is(err, ErrInterrupted) || !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("err %v, want ErrInterrupted and ErrUnavailable", err)
+	}
+	srv.Close()
+	_, _, err = r.Render(context.Background(), "abc", nil)
+	if !errors.Is(err, domain.ErrUnavailable) || errors.Is(err, ErrInterrupted) {
+		t.Fatalf("unreachable sidecar: %v, want ErrUnavailable only", err)
 	}
 }

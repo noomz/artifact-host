@@ -174,3 +174,23 @@ func TestEnqueueSkipsDeletingArtifacts(t *testing.T) {
 		t.Fatalf("enqueued %d %v for a deleting artifact", n, err)
 	}
 }
+
+func TestRetryThumbFailsOnTheLastTry(t *testing.T) {
+	db, _ := thumbsDB(t)
+	ctx := context.Background()
+	now := time.Now()
+	commit(t, db, "v1")
+	if _, err := db.EnqueueThumbs(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	for try, want := range []domain.ThumbState{domain.ThumbPending, domain.ThumbPending, domain.ThumbFailed} {
+		claim(t, db)
+		got, err := db.RetryThumb(ctx, "v1", 3, "connection closed", now)
+		if err != nil || got != want || state(t, db, "v1") != want {
+			t.Fatalf("try %d: moved to %q (%v), stored %s, want %s", try+1, got, err, state(t, db, "v1"), want)
+		}
+	}
+	if got, err := db.RetryThumb(ctx, "v1", 3, "x", now); err != nil || got != "" {
+		t.Fatalf("retry of a failed job: %q %v", got, err)
+	}
+}

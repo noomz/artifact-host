@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"image/png"
 	"io"
@@ -389,5 +390,39 @@ func TestJobLeftRenderingIsDrawnByTheNextLoop(t *testing.T) {
 	}
 	if s := jobState(t, h, out.Version); s != domain.ThumbDone {
 		t.Fatalf("job %s, want done", s)
+	}
+}
+
+// A sidecar that is down costs a job nothing; a browser lost partway, which
+// a page can cause every time, fails the job on its third try.
+func TestInterruptedRenderFailsAfterThreeTries(t *testing.T) {
+	h, ada := setup(t)
+	ctx := context.Background()
+	f := &fakeRenderer{err: domain.ErrUnavailable}
+	h.Renderer = f
+	out, err := h.Publish(ctx, ada, PublishIn{Visibility: domain.VisPublic, Files: page("x")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 5 {
+		if _, err := h.thumbOnce(ctx); !errors.Is(err, domain.ErrUnavailable) {
+			t.Fatalf("err %v", err)
+		}
+	}
+	f.err = fmt.Errorf("%w: devtools connection closed", render.ErrInterrupted)
+	for try := 1; try <= thumbAttempts; try++ {
+		if _, err := h.thumbOnce(ctx); !errors.Is(err, render.ErrInterrupted) {
+			t.Fatalf("try %d: err %v", try, err)
+		}
+		want := domain.ThumbPending
+		if try == thumbAttempts {
+			want = domain.ThumbFailed
+		}
+		if s := jobState(t, h, out.Version); s != want {
+			t.Fatalf("after try %d: %s, want %s", try, s, want)
+		}
+	}
+	if worked, err := h.thumbOnce(ctx); worked || err != nil {
+		t.Fatalf("failed job retried: %v %v", worked, err)
 	}
 }
