@@ -23,6 +23,7 @@ var migrations = []migration{
 	{11, "flag the Default project", flagDefaultProject},
 	{30, "node and file tags", addTags},
 	{40, "quota limits", addQuotaLimits},
+	{60, "search walk index", addSearchIndex},
 }
 
 // migrate applies the steps the DB lacks. It refuses a DB that records a
