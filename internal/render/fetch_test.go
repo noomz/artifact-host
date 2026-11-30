@@ -110,7 +110,7 @@ func TestFetchCDNRedirectsOnlyWithinTheList(t *testing.T) {
 	}
 }
 
-func TestFetchCDNFifthConcurrentFails(t *testing.T) {
+func TestFetchCDNFifthConcurrentWaitsForASlot(t *testing.T) {
 	release := make(chan struct{})
 	var arrived sync.WaitGroup
 	arrived.Add(DefaultLimits.Concurrent)
@@ -122,25 +122,35 @@ func TestFetchCDNFifthConcurrentFails(t *testing.T) {
 		_, _ = io.WriteString(w, "x")
 	})
 	b := newBudget(DefaultLimits)
-	errs := make(chan error, DefaultLimits.Concurrent)
+	errs := make(chan error, DefaultLimits.Concurrent+1)
+	fetch := func(path string) {
+		_, err := fetchCDN(context.Background(), client, b, mustURL(t, "https://unpkg.com"+path))
+		errs <- err
+	}
 	for i := 0; i < DefaultLimits.Concurrent; i++ {
-		go func() {
-			_, err := fetchCDN(context.Background(), client, b, mustURL(t, "https://unpkg.com/slow"))
-			errs <- err
-		}()
+		go fetch("/slow")
 	}
 	arrived.Wait()
-	if _, err := fetchCDN(context.Background(), client, b, mustURL(t, "https://unpkg.com/fast")); !errors.Is(err, errCap) {
-		t.Fatalf("5th concurrent fetch: %v, want errCap", err)
+	go fetch("/fast")
+	select {
+	case err := <-errs:
+		t.Fatalf("a fetch finished while %d were in flight: %v", DefaultLimits.Concurrent, err)
+	case <-time.After(100 * time.Millisecond):
 	}
 	close(release)
-	for i := 0; i < DefaultLimits.Concurrent; i++ {
+	for i := 0; i <= DefaultLimits.Concurrent; i++ {
 		if err := <-errs; err != nil {
-			t.Fatalf("fetch within the cap: %v", err)
+			t.Fatalf("fetch: %v", err)
 		}
 	}
-	if _, err := fetchCDN(context.Background(), client, b, mustURL(t, "https://unpkg.com/fast")); err != nil {
-		t.Fatalf("fetch after slots freed: %v", err)
+	full := newBudget(Limits{Concurrent: 1, Requests: 1, TotalBytes: 1, ResponseBytes: 1})
+	if _, err := full.slot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := fetchCDN(ctx, client, full, mustURL(t, "https://unpkg.com/fast")); !errors.Is(err, context.Canceled) {
+		t.Fatalf("waiting fetch at job end: %v, want context.Canceled", err)
 	}
 }
 

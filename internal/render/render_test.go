@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -378,5 +379,48 @@ func TestRenderLostMidJobIsInterrupted(t *testing.T) {
 	_, _, err = r.Render(context.Background(), "abc", nil)
 	if !errors.Is(err, domain.ErrUnavailable) || errors.Is(err, ErrInterrupted) {
 		t.Fatalf("unreachable sidecar: %v, want ErrUnavailable only", err)
+	}
+}
+
+// V19: own files and CDN fetches share the job's Concurrent slots, held
+// across the open or fetch and the body read.
+func TestOwnAndCDNRequestsShareTheSlots(t *testing.T) {
+	var inflight, peak atomic.Int32
+	hold := func() {
+		n := inflight.Add(1)
+		for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
+		}
+		time.Sleep(20 * time.Millisecond)
+		inflight.Add(-1)
+	}
+	var reqs []fakeReq
+	for i := 0; i < 8; i++ {
+		reqs = append(reqs, fakeReq{url: fmt.Sprintf("https://abc.render.invalid/p%d", i), method: "GET"}, fakeReq{url: fmt.Sprintf("https://unpkg.com/c%d", i), method: "GET"})
+	}
+	f := newFakeChrome(t, reqs)
+	srv := httptest.NewServer(http.HandlerFunc(f.serve))
+	defer srv.Close()
+	r, err := New(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Settle = 10 * time.Millisecond
+	r.cdn, _ = fakeCDN(t, func(w http.ResponseWriter, _ *http.Request) {
+		hold()
+		_, _ = io.WriteString(w, "cdn")
+	})
+	open := func(context.Context, string) (io.ReadCloser, string, error) {
+		hold()
+		return io.NopCloser(strings.NewReader("own")), "text/plain", nil
+	}
+	_, rep, err := r.Render(context.Background(), "abc", open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Own != 8 || rep.CDN != 8 {
+		t.Fatalf("served %d own and %d CDN, want 8 and 8: %s", rep.Own, rep.CDN, rep.Summary())
+	}
+	if p := peak.Load(); p > int32(DefaultLimits.Concurrent) || p < 2 {
+		t.Fatalf("%d requests in flight at once, want 2 to %d", p, DefaultLimits.Concurrent)
 	}
 }

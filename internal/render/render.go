@@ -605,6 +605,11 @@ func (j *job) paused(session string, raw json.RawMessage) {
 }
 
 func (j *job) serveOwn(method string, u *url.URL) (response, error) {
+	release, err := j.b.slot(j.ctx)
+	if err != nil {
+		return response{}, err
+	}
+	defer release()
 	body, ctype, err := j.open(j.ctx, u.Path)
 	if errors.Is(err, domain.ErrNotFound) || errors.Is(err, domain.ErrInvalid) {
 		return response{status: http.StatusNotFound, header: [][2]string{{"Content-Type", "text/plain; charset=utf-8"}}}, nil

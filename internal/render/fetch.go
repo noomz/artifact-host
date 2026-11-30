@@ -19,7 +19,8 @@ import (
 type Limits struct {
 	// Requests counts every request the page makes, own or CDN.
 	Requests int
-	// Concurrent is the most CDN fetches in flight at once; one more fails.
+	// Concurrent is the most requests ah answers at once, own and CDN; the
+	// rest wait for a slot.
 	Concurrent int
 	// TotalBytes bounds the bodies ah hands the page in one job, own and CDN.
 	TotalBytes int64
@@ -31,23 +32,22 @@ type Limits struct {
 var DefaultLimits = Limits{Requests: 200, Concurrent: 4, TotalBytes: 20 << 20, ResponseBytes: 5 << 20}
 
 var (
-	errCap        = errors.New("render: job limit reached")
-	errConcurrent = fmt.Errorf("%w: CDN fetches in flight", errCap)
-	errSize       = fmt.Errorf("%w: body size", errCap)
-	errRedirect   = errors.New("render: redirect off the CDN list")
+	errCap      = errors.New("render: job limit reached")
+	errSize     = fmt.Errorf("%w: body size", errCap)
+	errRedirect = errors.New("render: redirect off the CDN list")
 )
 
 // budget is one job's use of its Limits. Its methods are safe for concurrent
 // use.
 type budget struct {
 	lim      Limits
+	slots    chan struct{}
 	mu       sync.Mutex
 	requests int
-	inflight int
 	bytes    int64
 }
 
-func newBudget(l Limits) *budget { return &budget{lim: l} }
+func newBudget(l Limits) *budget { return &budget{lim: l, slots: make(chan struct{}, l.Concurrent)} }
 
 // request counts one request and reports whether it is within the cap.
 func (b *budget) request() bool {
@@ -57,19 +57,16 @@ func (b *budget) request() bool {
 	return b.requests <= b.lim.Requests
 }
 
-// beginFetch takes a CDN fetch slot, or reports false when all are taken.
-func (b *budget) beginFetch() (end func(), ok bool) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.inflight >= b.lim.Concurrent {
-		return nil, false
+// slot waits for one of the job's Concurrent slots and returns its release.
+// Own and CDN requests share them and hold one from the open or dial to the
+// end of the body (V19), so at most Concurrent bodies are being read.
+func (b *budget) slot(ctx context.Context) (release func(), err error) {
+	select {
+	case b.slots <- struct{}{}:
+		return func() { <-b.slots }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
-	b.inflight++
-	return func() {
-		b.mu.Lock()
-		b.inflight--
-		b.mu.Unlock()
-	}, true
 }
 
 // charge adds n body bytes to the job's total and reports whether the total
@@ -143,11 +140,11 @@ func newCDNClient(rt http.RoundTripper) *http.Client {
 // to Chrome as is when its target is a listed origin, so the next hop is
 // intercepted, classified, and counted again; any other redirect fails.
 func fetchCDN(ctx context.Context, client *http.Client, b *budget, u *url.URL) (response, error) {
-	end, ok := b.beginFetch()
-	if !ok {
-		return response{}, errConcurrent
+	release, err := b.slot(ctx)
+	if err != nil {
+		return response{}, err
 	}
-	defer end()
+	defer release()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return response{}, err
