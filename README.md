@@ -6,7 +6,7 @@ Visibility is `public`, `owner` (one user), or `team`. Agents publish through th
 
 ## Run
 
-Go 1.23. Needs SQLite on disk and an S3 bucket. MinIO (image `quay.io/minio/minio`) is enough locally:
+Go 1.23. Needs SQLite on disk and an S3 bucket. MinIO (image `cgr.dev/chainguard/minio`; `quay.io/minio/minio` refuses pulls) is enough locally:
 
 ```bash
 docker compose up -d
