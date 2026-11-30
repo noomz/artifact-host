@@ -44,6 +44,8 @@ func TestDataNames(t *testing.T) {
 		{"collection", "Notes", false},
 		{"collection", "no.tes", false},
 		{"collection", "", false},
+		{"collection", "export", false},
+		{"collection", "exports", true},
 		{"id", strings.Repeat("i", 128), true},
 		{"id", strings.Repeat("i", 129), false},
 		{"id", "A-z.0_9", true},

@@ -34,7 +34,8 @@ var (
 type Collection struct{ s string }
 
 func ParseCollection(s string) (Collection, error) {
-	if !validName(s, 64, func(c byte) bool { return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-' }) {
+	// "export" is reserved: /v1/sites/{id}/data/export is the owner export.
+	if s == "export" || !validName(s, 64, func(c byte) bool { return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-' }) {
 		return Collection{}, ErrInvalid
 	}
 	return Collection{s}, nil
