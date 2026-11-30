@@ -104,6 +104,20 @@ func (m *DB) InsertSite(ctx context.Context, s domain.Site) error {
 	return m.InsertArtifact(ctx, s, "", "")
 }
 
+// SetSiteData turns the owner's data switch for a site on or off
+// (site-data §C).
+func (m *DB) SetSiteData(ctx context.Context, id domain.SiteID, on bool) error {
+	res, err := m.sql.ExecContext(ctx, `UPDATE sites SET data = ? WHERE id = ?`, on, id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n == 0 {
+		err = domain.ErrNotFound
+	}
+	return err
+}
+
 func (m *DB) Site(ctx context.Context, id domain.SiteID) (domain.Site, error) {
 	var s domain.Site
 	var team sql.NullString

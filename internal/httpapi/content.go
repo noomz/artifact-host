@@ -85,6 +85,8 @@ func (s *Server) contentHandler() http.Handler {
 	mux.HandleFunc("POST /"+sites.ReservedDir+"/login", s.grantLoginPOST)
 	mux.HandleFunc("GET /"+sites.ReservedDir+"/link/{token}", s.linkGET)
 	mux.HandleFunc("POST /"+sites.ReservedDir+"/link/{token}", s.linkPOST)
+	mux.HandleFunc(dataPrefix, s.contentData)
+	mux.HandleFunc(strings.TrimSuffix(dataPrefix, "/"), s.contentData)
 	mux.HandleFunc("/"+sites.ReservedDir+"/", http.NotFound)
 	mux.HandleFunc("/", s.serveContent)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -225,16 +227,27 @@ func (s *Server) contentAllowed(r *http.Request, site domain.SiteID, chain []dom
 // grantState reports whether the request carries a live grant session for
 // site.
 func (s *Server) grantState(r *http.Request, site domain.SiteID) (domain.GrantState, error) {
-	c, err := r.Cookie(hostCookieName(r, cookieGrant))
-	if err != nil || c.Value == "" {
-		return domain.NoGrant, nil
-	}
-	_, err = s.Host.Meta.GrantSession(r.Context(), site, TokenHash(c.Value), time.Now())
-	if errors.Is(err, domain.ErrNotFound) {
-		return domain.NoGrant, nil
-	}
-	if err != nil {
+	session, err := s.grantSessionHash(r, site)
+	if err != nil || session == nil {
 		return domain.NoGrant, err
 	}
 	return domain.WithGrant, nil
+}
+
+// grantSessionHash is the hash of the request's grant session id when that
+// session is live for site, else nil.
+func (s *Server) grantSessionHash(r *http.Request, site domain.SiteID) ([]byte, error) {
+	c, err := r.Cookie(hostCookieName(r, cookieGrant))
+	if err != nil || c.Value == "" {
+		return nil, nil
+	}
+	hash := TokenHash(c.Value)
+	_, err = s.Host.Meta.GrantSession(r.Context(), site, hash, time.Now())
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return hash, nil
 }

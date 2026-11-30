@@ -238,6 +238,39 @@ func TestRenderInterceptsEveryTargetBeforeItRuns(t *testing.T) {
 	}
 }
 
+// site-data V9: the renderer never reaches site data. A GET of a data path
+// is a file lookup in the pinned version, where publish refuses __ah/, and
+// a write is never let through.
+func TestRenderNeverServesSiteData(t *testing.T) {
+	own := "https://abc.render.invalid/__ah/data/notes"
+	reqs := []fakeReq{
+		{url: own, method: "GET"},
+		{url: own + "/a", method: "GET"},
+		{url: own + "/a", method: "PUT"},
+		{url: own, method: "POST"},
+		{url: own + "/a", method: "DELETE"},
+	}
+	f, _ := runFake(t, reqs, map[string]string{"": "index"})
+	want := map[string]string{
+		"0": "Fetch.fulfillRequest 404 ",
+		"1": "Fetch.fulfillRequest 404 ",
+		"2": "Fetch.failRequest",
+		"3": "Fetch.failRequest",
+		"4": "Fetch.failRequest",
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for id, w := range want {
+		got := strings.Join(f.answered[id], ",")
+		if got == "Fetch.fulfillRequest" {
+			got = fmt.Sprintf("%s %d %s", got, f.codes[id], f.bodies[id])
+		}
+		if got != w {
+			t.Errorf("request %s (%s %s): %q, want %q", id, reqs[mustAtoi(id)].method, reqs[mustAtoi(id)].url, got, w)
+		}
+	}
+}
+
 func TestRenderAnswersEveryAdmittedRequest(t *testing.T) {
 	own := "https://abc.render.invalid/"
 	reqs := []fakeReq{

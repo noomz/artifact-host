@@ -45,13 +45,13 @@ Every PR: `go test -p 2 -race -count=1 -timeout 300s ./...` passes, `go vet ./..
 
 ## D3 content-host routes (T3)
 
-- [ ] Depends: D2
-- [ ] Files: `internal/httpapi/data.go`, `internal/httpapi/content.go`, `internal/httpapi/datagate.go` (rate limits), tests
-- [ ] Change: I.data routes; V1 404 rules through `domain.Access` / `EffectivePublic`; V3 header and exact-Origin check before any write; V8 limits; V10 headers; body read capped before parse
-- [ ] Result: two browser tabs on a password-protected site see each other's edits by polling
-- [ ] Unit: V13 access matrix (incl. password change, link revoke, expired link, site or ancestor made public: next request 404, data kept), CSRF set (no header, wrong Origin, sibling content origin, OPTIONS gets no CORS headers), renderer origin 404, 413/429 paths
-- [ ] Live: local stack, password site, curl script runs every route and every error code
-- [ ] Perf: `/s/` read p95 with data writers running vs without
+- [x] Depends: D2
+- [x] Files: `internal/httpapi/data.go`, `internal/httpapi/content.go`, `internal/httpapi/datagate.go` (rate limits), `internal/meta/sqlite.go` (`SetSiteData`, which D4's PATCH reuses), `scripts/data-live.sh`, tests. No migration: column 70 is enough.
+- [x] Change: I.data routes; V1 404 rules through `domain.Access` / `EffectivePublic`; V3 header and exact-Origin check before any write; V8 limits; V10 headers; body read capped before parse. `serveData` is the doc API with no auth in it, so D4 mounts it under `/v1/sites/{id}/data/` behind a bearer check.
+- [ ] Result: two browser tabs on a password-protected site see each other's edits by polling (shown at the protocol level only: `TestDataTwoViewersSeeEachOtherByPolling`, and in `data-live.sh` session B's feed shows session A's writes; the browser demo is D6's)
+- [x] Unit: V13 access matrix (password and link sessions, no or unknown cookie, another site's session, expired session and link, password changed and cleared, link revoked, data off, owner and admin bearer, site deleted; every refusal byte-equal to a missing doc's 404) and site or project made public then private again (data kept); CSRF set (no header, `X-AH-Data: 0`, no Origin, wrong Origin, sibling content origin, http, port, `null`, preflight 403 with no CORS headers, nothing stored); renderer origin 404 (`TestDataNotOnRendererOrigin`, `TestRenderNeverServesSiteData`); 409, 410, 413 (`too_large` at 1 MiB + 1, `data_limit`, `quota_exceeded`), 415, 428, 429 paths; gate memory cap
+- [x] Live: `scripts/data-live.sh` (ah + MinIO on 19310, ah on 19311) runs every route and every error code over two real password logins: 42 checks pass, including 410 after the reconciler purges a tombstone aged 31 days and 404 with data kept after the site turns public
+- [x] Perf: `AH_DATA_PERF=1 go test -run TestDataWritersVsServeLatency ./internal/httpapi`, on-disk DBs, macOS M4 Max (load 9-14 on 14 cores from other work, arms interleaved in each run), 8 runs of 3 s per arm, /s/ owner read p95: 80-106 µs with no writers; 83-98 µs with 4 sessions writing under the V8 gate (35 writes/s, the gate's exact budget), so within noise; 240-280 µs with 4 writers ungated at 880-1,280 writes/s (about 50 sites each at the 20/s cap). The limiter is the main DB's one connection: a block profile shows /s/ reads waiting only in `database/sql.(*DB).conn`, and 4 ungated data readers, which write nothing to the data DB, push p95 to 340-446 µs at 2,900-3,700 req/s. Each data request makes 3 main-DB reads for access (site, chain, session), more than V12's "one indexed lookup"; writers also queue on the per-owner lock
 
 ## D4 owner API, CLI, admin (T4)
 
