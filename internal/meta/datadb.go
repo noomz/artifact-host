@@ -28,14 +28,17 @@ var dataMigrations = []migration{
 // dataSchema holds one row per document and one per site with data. A write
 // takes the site's next_seq and adjusts bytes and docs in the same
 // transaction (V4, V7). A deleted doc stays as a tombstone with no body, so
-// the change feed can report it (V5). Limits from V6 are checked here too.
+// the change feed can report it (V5); purged_seq is the highest seq of a
+// purged tombstone, and a feed asking for less gets 410. The feed is per
+// collection, so it reads data_docs_feed. Limits from V6 are checked here too.
 func dataSchema(tx *sql.Tx) error {
 	_, err := tx.Exec(`
 CREATE TABLE data_sites (
   site_id TEXT PRIMARY KEY,
   next_seq INTEGER NOT NULL DEFAULT 1 CHECK (next_seq >= 1),
   bytes INTEGER NOT NULL DEFAULT 0 CHECK (bytes >= 0),
-  docs INTEGER NOT NULL DEFAULT 0 CHECK (docs BETWEEN 0 AND 10000)
+  docs INTEGER NOT NULL DEFAULT 0 CHECK (docs BETWEEN 0 AND 10000),
+  purged_seq INTEGER NOT NULL DEFAULT 0 CHECK (purged_seq >= 0)
 );
 CREATE TABLE data_docs (
   site_id TEXT NOT NULL REFERENCES data_sites(site_id) ON DELETE CASCADE,
@@ -54,6 +57,7 @@ CREATE TABLE data_docs (
   PRIMARY KEY (site_id, collection, id)
 );
 CREATE UNIQUE INDEX data_docs_seq ON data_docs (site_id, seq);
+CREATE INDEX data_docs_feed ON data_docs (site_id, collection, seq);
 `)
 	return err
 }

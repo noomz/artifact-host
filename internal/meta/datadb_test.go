@@ -169,8 +169,8 @@ func TestDataDocConstraints(t *testing.T) {
 	big := `"` + strings.Repeat("x", mib-2) + `"`
 	type doc struct {
 		site, coll, id, rev string
-		body              any
-		bytes, deleted    int
+		body                any
+		bytes, deleted      int
 	}
 	live := func(coll, id, body string) doc { return doc{"s", coll, id, "r", body, len(body), 0} }
 	cases := []struct {
