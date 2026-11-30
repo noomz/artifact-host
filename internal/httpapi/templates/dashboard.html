@@ -125,10 +125,11 @@
   <section>
     <h2>Sites</h2>
     <table>
-      <thead><tr><th>Name</th><th>ID</th><th>Visibility</th><th>Owner</th><th>Team</th><th>Access</th><th></th></tr></thead>
+      <thead><tr><th></th><th>Name</th><th>ID</th><th>Visibility</th><th>Owner</th><th>Team</th><th>Access</th><th></th></tr></thead>
       <tbody>
       {{range .Sites}}
         <tr>
+          <td>{{if .Thumb}}<img src="/admin/thumbs/{{.ID}}" width="128" height="80" alt="" loading="lazy">{{end}}</td>
           <td>{{.Name}}</td>
           <td class="mono"><a href="{{$.Base}}/s/{{.ID}}/">{{.ID}}</a></td>
           <td>{{.Visibility}}</td>
@@ -149,7 +150,7 @@
           </td>
         </tr>
       {{else}}
-        <tr><td colspan="7" class="muted">No sites</td></tr>
+        <tr><td colspan="8" class="muted">No sites</td></tr>
       {{end}}
       </tbody>
     </table>

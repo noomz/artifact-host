@@ -46,6 +46,7 @@ type siteView struct {
 	domain.Site
 	HasPassword bool
 	Links       []linkView
+	Thumb       bool
 }
 
 type dashData struct {
@@ -68,6 +69,7 @@ func (s *Server) mountAdmin(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("GET /admin/login", s.adminLoginGET)
 	mux.HandleFunc("GET /admin", s.adminHome)
+	mux.HandleFunc("GET /admin/thumbs/{id}", s.adminThumbnail)
 	post("/admin/login", s.adminLoginPOST)
 	post("/admin/logout", s.adminLogout)
 	post("/admin/users", s.adminCreateUser)
@@ -341,6 +343,10 @@ func (s *Server) loadDash(r *http.Request) (dashData, error) {
 	if err != nil {
 		return dashData{}, err
 	}
+	thumbs, err := s.Host.ThumbnailSites(ctx)
+	if err != nil {
+		return dashData{}, err
+	}
 	now := time.Now()
 	views := make([]siteView, 0, len(sites))
 	for _, site := range sites {
@@ -352,7 +358,7 @@ func (s *Server) loadDash(r *http.Request) (dashData, error) {
 		for _, l := range access.Links {
 			links = append(links, linkView{SiteLink: l, Expired: !l.ExpiresAt.After(now)})
 		}
-		views = append(views, siteView{Site: site, HasPassword: access.HasPassword, Links: links})
+		views = append(views, siteView{Site: site, HasPassword: access.HasPassword, Links: links, Thumb: thumbs[site.ID]})
 	}
 	quotas, err := s.quotaViews(r)
 	if err != nil {

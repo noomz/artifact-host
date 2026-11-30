@@ -18,6 +18,7 @@ import (
 	"github.com/noomz/artifact-host/internal/blob"
 	"github.com/noomz/artifact-host/internal/httpapi"
 	"github.com/noomz/artifact-host/internal/meta"
+	"github.com/noomz/artifact-host/internal/render"
 	"github.com/noomz/artifact-host/internal/sites"
 )
 
@@ -123,6 +124,15 @@ func cmdServe(args []string) int {
 	h := sites.New(db, s3)
 	h.Retention = retention
 	h.DefaultQuota = defaultQuota
+	if raw := os.Getenv("ARTIFACT_HOST_RENDERER_URL"); raw != "" {
+		r, err := render.New(raw)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "ARTIFACT_HOST_RENDERER_URL:", err)
+			return 2
+		}
+		h.Renderer = r
+		go h.RunThumbs(context.Background())
+	}
 	go h.RunReconciler(context.Background(), 10*time.Minute)
 	srv := httpapi.New(h, admin, *base)
 	srv.ContentDomain = content

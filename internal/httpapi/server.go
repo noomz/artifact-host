@@ -77,6 +77,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/sites/{id}/links", s.createSiteLink)
 	mux.HandleFunc("DELETE /v1/sites/{id}/links/{link_id}", s.revokeSiteLink)
 	mux.HandleFunc("GET /v1/sites/{id}/access", s.siteAccess)
+	mux.HandleFunc("GET /v1/sites/{id}/thumbnail", s.siteThumbnail)
 	mux.HandleFunc("PUT /v1/sites/{id}/file-tags/{tag}", s.putFileTag)
 	mux.HandleFunc("DELETE /v1/sites/{id}/file-tags/{tag}", s.deleteFileTag)
 	mux.HandleFunc("PUT /v1/nodes/{id}/tags/{tag}", s.putNodeTag)
