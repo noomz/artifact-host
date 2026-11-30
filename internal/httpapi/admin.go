@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/subtle"
 	"embed"
 	"errors"
@@ -47,6 +48,9 @@ type siteView struct {
 	HasPassword bool
 	Links       []linkView
 	Thumb       bool
+	// Path is the site's project and folders, top first, joined by " / ".
+	Path string
+	Tags []domain.Tag
 }
 
 type dashData struct {
@@ -347,6 +351,14 @@ func (s *Server) loadDash(r *http.Request) (dashData, error) {
 	if err != nil {
 		return dashData{}, err
 	}
+	ids := make([]domain.NodeID, len(sites))
+	for i, site := range sites {
+		ids[i] = domain.NodeID(site.ID)
+	}
+	tags, _, err := s.Host.Meta.Tags(ctx, ids)
+	if err != nil {
+		return dashData{}, err
+	}
 	now := time.Now()
 	views := make([]siteView, 0, len(sites))
 	for _, site := range sites {
@@ -358,7 +370,11 @@ func (s *Server) loadDash(r *http.Request) (dashData, error) {
 		for _, l := range access.Links {
 			links = append(links, linkView{SiteLink: l, Expired: !l.ExpiresAt.After(now)})
 		}
-		views = append(views, siteView{Site: site, HasPassword: access.HasPassword, Links: links, Thumb: thumbs[site.ID]})
+		path, err := s.adminSitePath(ctx, site.ID)
+		if err != nil {
+			return dashData{}, err
+		}
+		views = append(views, siteView{Site: site, HasPassword: access.HasPassword, Links: links, Thumb: thumbs[site.ID], Path: path, Tags: tags[domain.NodeID(site.ID)]})
 	}
 	quotas, err := s.quotaViews(r)
 	if err != nil {
@@ -411,4 +427,21 @@ func forwardedHTTPS(r *http.Request) bool {
 		return true
 	}
 	return strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
+
+// adminSitePath names the project and folders above site, top first. A site
+// with no node yet shows no path.
+func (s *Server) adminSitePath(ctx context.Context, site domain.SiteID) (string, error) {
+	chain, err := s.Host.Meta.Chain(ctx, domain.NodeID(site))
+	if errors.Is(err, domain.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	names := make([]string, 0, len(chain))
+	for i := len(chain) - 1; i > 0; i-- {
+		names = append(names, chain[i].Name)
+	}
+	return strings.Join(names, " / "), nil
 }

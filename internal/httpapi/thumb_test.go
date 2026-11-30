@@ -292,3 +292,28 @@ func TestThumbnailURLInListAndSearch(t *testing.T) {
 		t.Errorf("no renderer: list %q, search %q", list[forced], search[forced])
 	}
 }
+
+// I.admin: the /admin site list shows each site's project and folder path,
+// top first, and its tags, escaped like every other value on the page.
+func TestAdminSiteListShowsPathAndTags(t *testing.T) {
+	s, ts, admin := testServer(t)
+	if err := s.Host.Meta.CreateUser(context.Background(), "ada", "ada", TokenHash("ada-token")); err != nil {
+		t.Fatal(err)
+	}
+	ada := apiClient{t, ts.URL, "ada-token"}
+	work := decode[treeNode](t, ada.want(http.StatusCreated, "POST", "/v1/projects", `{"name":"Work"}`, nil))
+	docs := decode[treeNode](t, ada.want(http.StatusCreated, "POST", "/v1/projects/"+work.ID+"/folders", `{"name":"<b>x</b>"}`, nil))
+	site := decode[map[string]string](t, ada.want(http.StatusCreated, "POST", "/v1/sites", tarBody(t, map[string]string{"index.html": "hi"}), map[string]string{"Folder-Id": docs.ID}))["id"]
+	ada.want(http.StatusOK, "PUT", "/v1/nodes/"+site+"/tags/quarterly", nil, nil)
+	c := jarClient(t)
+	adminLogin(t, c, ts.URL, admin)
+	_, _, page := getThumb(t, c, ts.URL+"/admin", "")
+	for _, want := range []string{"<td>Work / &lt;b&gt;x&lt;/b&gt;</td>", `<span class="tag">quarterly</span>`} {
+		if !strings.Contains(string(page), want) {
+			t.Errorf("/admin lacks %q", want)
+		}
+	}
+	if strings.Contains(string(page), "<b>x</b>") {
+		t.Error("/admin did not escape the folder name")
+	}
+}
