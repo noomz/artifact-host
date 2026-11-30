@@ -291,11 +291,14 @@ func TestRenderAnswersEveryPausedRequest(t *testing.T) {
 		t.Errorf("report counts %d requests, fake saw %d answers, want %d", rep.Requests, served+failed, len(reqs))
 	}
 	// 200 counted: 194 served, the 6 denials above, and 5 over the cap.
-	capped := 0
-	for _, d := range rep.Denied {
-		if d.Reason == "cap: requests" {
-			capped++
-		}
+	capped := rep.Refused["cap: requests"]
+	total := 0
+	for _, n := range rep.Refused {
+		total += n
+	}
+	// The failed requests plus the popup and the service worker.
+	if total != failed+2 || len(rep.Denied) != min(total, maxDenied) {
+		t.Errorf("report counts %d denials and keeps %d, want %d and at most %d", total, len(rep.Denied), failed+2, maxDenied)
 	}
 	if capped != 5 || served != DefaultLimits.Requests-6 {
 		t.Errorf("%d over the cap and %d served, want 5 and %d", capped, served, DefaultLimits.Requests-6)

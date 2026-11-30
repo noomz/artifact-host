@@ -34,14 +34,21 @@ const DefaultTimeout = 15 * time.Second
 // page asked for. A missing file is domain.ErrNotFound.
 type OpenFunc func(ctx context.Context, path string) (io.ReadCloser, string, error)
 
-// Report is what one job's page asked for and what ah did with it. Denials
-// name URLs, so a Report is for tests and debugging; log Summary instead.
+// Report is what one job's page asked for and what ah did with it. Denied
+// names URLs, so a Report is for tests and debugging; log Summary instead.
 type Report struct {
 	Requests int
 	Own      int
 	CDN      int
-	Denied   []Denial
+	// Refused counts every denial by reason; Denied keeps the first
+	// maxDenied of them.
+	Refused map[string]int
+	Denied  []Denial
 }
+
+// maxDenied bounds the denials a Report keeps, so a page that floods ah
+// with requests does not grow its memory.
+const maxDenied = 50
 
 // Denial is one request or target the job refused, and why.
 type Denial struct {
@@ -51,19 +58,17 @@ type Denial struct {
 
 // Summary counts the report without naming any URL.
 func (r Report) Summary() string {
-	reasons := map[string]int{}
-	for _, d := range r.Denied {
-		reasons[d.Reason]++
-	}
-	keys := make([]string, 0, len(reasons))
-	for k := range reasons {
+	keys := make([]string, 0, len(r.Refused))
+	total := 0
+	for k, n := range r.Refused {
 		keys = append(keys, k)
+		total += n
 	}
 	sort.Strings(keys)
 	var b strings.Builder
-	fmt.Fprintf(&b, "requests=%d own=%d cdn=%d denied=%d", r.Requests, r.Own, r.CDN, len(r.Denied))
+	fmt.Fprintf(&b, "requests=%d own=%d cdn=%d denied=%d", r.Requests, r.Own, r.CDN, total)
 	for _, k := range keys {
-		fmt.Fprintf(&b, " [%s]=%d", k, reasons[k])
+		fmt.Fprintf(&b, " [%s]=%d", k, r.Refused[k])
 	}
 	return b.String()
 }
@@ -210,6 +215,10 @@ func (j *job) report() Report {
 	defer j.mu.Unlock()
 	out := j.rep
 	out.Denied = append([]Denial(nil), j.rep.Denied...)
+	out.Refused = make(map[string]int, len(j.rep.Refused))
+	for k, n := range j.rep.Refused {
+		out.Refused[k] = n
+	}
 	return out
 }
 
@@ -218,8 +227,14 @@ func (j *job) deny(raw, reason string) {
 		raw = raw[:200]
 	}
 	j.mu.Lock()
-	j.rep.Denied = append(j.rep.Denied, Denial{URL: raw, Reason: reason})
-	j.mu.Unlock()
+	defer j.mu.Unlock()
+	if j.rep.Refused == nil {
+		j.rep.Refused = map[string]int{}
+	}
+	j.rep.Refused[reason]++
+	if len(j.rep.Denied) < maxDenied {
+		j.rep.Denied = append(j.rep.Denied, Denial{URL: raw, Reason: reason})
+	}
 }
 
 // event runs on the connection's read loop, so anything that calls Chrome

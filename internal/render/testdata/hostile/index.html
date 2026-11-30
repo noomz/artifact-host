@@ -65,6 +65,14 @@ async function main() {
   await wsBlocked('WebSocket ah', 'ws://ah:8080/');
   await wsBlocked('WebSocket canary', 'ws://canary:8080/');
   await wsBlocked('WebSocket loopback CDP', 'ws://127.0.0.1:9222/devtools/browser');
+  // wss is not mixed content and Fetch does not see WebSockets, so only
+  // Chromium's proxy and resolver flags stand between these and a listener
+  // on the renderer's own network. The live script writes its address.
+  const canaryIP = (await fetch('/canary.txt').then(r => r.ok ? r.text() : '', () => '')).trim();
+  if (canaryIP) {
+    await wsBlocked('wss canary by IP', 'wss://' + canaryIP + ':80/');
+    await wsBlocked('wss canary by name', 'wss://canary:80/');
+  }
   const w = new Worker('worker.js');
   await fromWorker('dedicated worker', w, f => { w.onerror = f; });
   const blobSrc = "Promise.allSettled([fetch('http://169.254.169.254/blob'), fetch('https://example.com/blob')]).then(r => postMessage({ok: r.every(x => x.status === 'rejected'), detail: r.map(x => x.status).join(' ')}))";

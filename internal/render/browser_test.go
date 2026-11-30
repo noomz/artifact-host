@@ -17,11 +17,14 @@ import (
 	"github.com/noomz/artifact-host/internal/domain"
 )
 
-// These tests drive a real headless-shell. Run one with
+// These tests drive a real headless-shell, started as deploy/docker-compose.yml
+// starts it (the image's run.sh would split the resolver rule):
 //
-//	docker run -d --rm -p 127.0.0.1:9222:9222 chromedp/headless-shell:159.0.8154.13 \
-//	  --proxy-server=127.0.0.1:9 '--proxy-bypass-list=<-loopback>' '--host-resolver-rules=MAP * ~NOTFOUND'
-//	RENDER_TEST_URL=http://127.0.0.1:9222 go test -tags browser ./internal/render/
+//	docker run -d --rm --name ah-render-test -p 127.0.0.1:9224:9222 --entrypoint /bin/bash \
+//	  chromedp/headless-shell:159.0.8154.13 -c \
+//	  'socat TCP4-LISTEN:9222,fork,reuseaddr TCP4:127.0.0.1:9223 & exec /headless-shell/headless-shell --no-sandbox --use-gl=angle --use-angle=swiftshader --remote-debugging-port=9223 "$@"' \
+//	  headless-shell --proxy-server=127.0.0.1:9 '--proxy-bypass-list=<-loopback>' '--host-resolver-rules=MAP * ~NOTFOUND'
+//	RENDER_TEST_URL=http://127.0.0.1:9224 go test -tags browser ./internal/render/
 func testRenderer(t *testing.T) *Renderer {
 	t.Helper()
 	raw := os.Getenv("RENDER_TEST_URL")
@@ -146,11 +149,7 @@ func TestBrowserDeniesHostilePage(t *testing.T) {
 			t.Errorf("%s: denied %v with %q, want %q", url, ok, got, reason)
 		}
 	}
-	var popup, capped bool
-	for _, d := range rep.Denied {
-		popup = popup || d.Reason == "popup"
-		capped = capped || d.Reason == "cap: requests"
-	}
+	popup, capped := rep.Refused["popup"] > 0, rep.Refused["cap: requests"] > 0
 	if !popup || !capped {
 		t.Errorf("popup closed %v, request cap hit %v; want both", popup, capped)
 	}
