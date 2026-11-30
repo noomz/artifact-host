@@ -133,10 +133,11 @@ func (h *Host) drawThumb(ctx context.Context, job meta.ThumbJob) error {
 	if err != nil || !ok {
 		return err
 	}
+	start := time.Now()
 	shot, rep, err := h.Renderer.Render(rctx, job.Site, func(ctx context.Context, p string) (io.ReadCloser, string, error) {
 		return h.openVersion(ctx, job.Site, job.Version, p)
 	})
-	log.Printf("thumbnail %s/%s: %s, err=%v", job.Site, job.Version, rep.Summary(), err)
+	log.Printf("thumbnail %s/%s in %v: %s, err=%v", job.Site, job.Version, time.Since(start).Round(time.Millisecond), rep.Summary(), err)
 	return h.commitRender(context.WithoutCancel(ctx), job, shot, err, rctx.Err() != nil)
 }
 

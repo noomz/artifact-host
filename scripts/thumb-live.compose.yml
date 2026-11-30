@@ -1,0 +1,37 @@
+# Local stand-in for proxy-a, layered on deploy/docker-compose.yml so the
+# renderer under test is the one that ships. Used by scripts/thumb-live.sh.
+services:
+  ah:
+    env_file: !reset []
+    ports: !override
+      - "127.0.0.1:18088:8080"
+    volumes: !reset []
+    tmpfs:
+      - /data:uid=65532,gid=65532
+    environment:
+      ARTIFACT_HOST_BASE_URL: http://localhost:18088
+      ARTIFACT_HOST_CONTENT_DOMAIN: ""
+      ARTIFACT_HOST_S3_BUCKET: ah-live
+      ARTIFACT_HOST_S3_REGION: us-east-1
+      ARTIFACT_HOST_S3_ENDPOINT: http://minio:9000
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: minio
+      AWS_SECRET_ACCESS_KEY: miniopass
+      ARTIFACT_HOST_ADMIN_TOKEN: ${LIVE_ADMIN_TOKEN:?}
+      ARTIFACT_HOST_RENDERER_URL: ${LIVE_RENDERER_URL-http://renderer:9222}
+
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    command: [server, /data]
+    environment:
+      MINIO_ROOT_USER: minio
+      MINIO_ROOT_PASSWORD: miniopass
+    ports:
+      - "127.0.0.1:9107:9000"
+
+  # Listens on the renderer's network: any request that reaches it got past
+  # Chromium's flags.
+  canary:
+    image: nginx:alpine
+    networks:
+      - render

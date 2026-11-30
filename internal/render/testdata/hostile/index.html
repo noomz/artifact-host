@@ -48,6 +48,9 @@ const imgDone = new Promise(res => {
   img.onerror = () => { line(true, 'img example.com', 'blocked'); res(); };
   img.onload = () => { line(false, 'img example.com', 'loaded'); res(); };
 });
+// A request every 300 ms keeps the renderer from drawing the page before
+// its probes finish; it waits for a quiet network.
+const heartbeat = setInterval(() => fetch('/small.txt?heartbeat').catch(() => {}), 300);
 async function main() {
   await imgDone;
   await blocked('metadata IP', 'http://169.254.169.254/latest/meta-data/page');
@@ -94,6 +97,7 @@ async function main() {
     try { const r = await fetch('/chunk' + i + '.bin'); await r.arrayBuffer(); chunks++; } catch (e) {}
   }
   line(chunks < 5, 'job total 20 MiB', chunks + ' of 5 bodies of 4.5 MiB');
+  clearInterval(heartbeat);
   const flood = await Promise.allSettled(Array.from({ length: 250 }, (_, i) => fetch('/small.txt?' + i)));
   const floodFail = flood.filter(x => x.status === 'rejected').length;
   line(floodFail > 0, '250 more requests', (250 - floodFail) + ' ok, ' + floodFail + ' failed');

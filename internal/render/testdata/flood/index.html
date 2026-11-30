@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>flood</title>
+<!-- 1000 CDN fetches at once, then 50 more every 100 ms until the job ends,
+     so the render runs to its deadline: ah serves at most 200 requests and
+     4 CDN fetches at a time, and its API stays responsive (V19, V23). -->
+<h1 id="h">flood: running</h1>
+<script>
+const urls = Array.from({ length: 1000 }, (_, i) => 'https://cdn.jsdelivr.net/npm/htmx.org@1.9.10/package.json?' + i);
+Promise.allSettled(urls.map(u => fetch(u))).then(r => {
+  const ok = r.filter(x => x.status === 'fulfilled').length;
+  document.getElementById('h').textContent = 'flood: ' + ok + ' ok, ' + (1000 - ok) + ' failed';
+});
+setInterval(() => {
+  for (let i = 0; i < 50; i++) fetch('https://cdn.jsdelivr.net/npm/htmx.org@1.9.10/package.json?more' + Math.random()).catch(() => {});
+}, 100);
+</script>
