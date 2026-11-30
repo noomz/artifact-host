@@ -137,7 +137,7 @@ INSERT INTO versions VALUES ('v2', 's'), ('v0', 's'), ('v1', 's');`)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	h := New(db, blob.NewMemory())
+	h := New(db, testDataDB(t), blob.NewMemory())
 	h.Retention = Retention{Keep: 1, Prune: true}
 	ctx := context.Background()
 	for key, body := range map[string]string{"s/v1/index.html": "live!", "s/v1/a/app.js": "1", "s/v2/index.html": "old"} {

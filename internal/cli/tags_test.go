@@ -28,7 +28,7 @@ func TestTagCommand(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	server := httpapi.New(sites.New(db, blob.NewMemory()), "admin", "")
+	server := httpapi.New(sites.New(db, testDataDB(t), blob.NewMemory()), "admin", "")
 	ts := httptest.NewServer(server.Handler())
 	defer ts.Close()
 	t.Setenv("ARTIFACT_HOST_URL", ts.URL)

@@ -30,7 +30,7 @@ func TestQuotaCommand(t *testing.T) {
 	if err := db.AddMember(ctx, "t", "ada"); err != nil {
 		t.Fatal(err)
 	}
-	ts := httptest.NewServer(httpapi.New(sites.New(db, blob.NewMemory()), "admin", "").Handler())
+	ts := httptest.NewServer(httpapi.New(sites.New(db, testDataDB(t), blob.NewMemory()), "admin", "").Handler())
 	defer ts.Close()
 	t.Setenv("ARTIFACT_HOST_URL", ts.URL)
 	t.Setenv("ARTIFACT_HOST_TOKEN", "ada-token")

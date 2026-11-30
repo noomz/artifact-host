@@ -35,13 +35,13 @@ Every PR: `go test -p 2 -race -count=1 -timeout 300s ./...` passes, `go vet ./..
 
 ## D2 data layer + quota (T2)
 
-- [ ] Depends: D1
-- [ ] Files: `internal/domain/data.go`, `internal/meta/datadb.go`, `internal/meta/quota.go`, `internal/meta/versions.go`, `internal/sites/data.go`, `internal/sites/locks.go`, `internal/sites/reconcile.go`
-- [ ] Change: typed ids (collection, doc id, rev, seq) parsed at the boundary; CAS put/create/delete in one data-DB transaction that bumps seq and per-site totals; list and feed pages; 410 when `since` is older than the oldest kept tombstone; per-owner in-process lock held by version admission and data writes; owner usage adds data bytes; reconciler purges tombstones after 30 days and removes rows of sites missing from the main DB
-- [ ] Result: owner usage equals S3 version bytes plus `SUM(bytes)` of live docs of their sites
-- [ ] Unit: two writers with the same rev give one 409; feed under concurrent writes misses nothing; 1 MiB and 10,000-doc and 64-collection boundaries; quota at the boundary with a publish and a data write racing; tombstone purge then old `since` gives 410; orphan sweep
-- [ ] Live: n/a (no routes yet)
-- [ ] Perf: CAS put p50 on a site with 10,000 docs; feed page of 500 from the index (EXPLAIN shows index use)
+- [x] Depends: D1
+- [x] Files: `internal/domain/data.go`, `internal/meta/datadb.go`, `internal/meta/quota.go`, `internal/meta/versions.go`, `internal/sites/data.go`, `internal/sites/locks.go`, `internal/sites/reconcile.go`, `internal/sites/lifecycle.go`, `internal/sites/quota.go`, `internal/sites/host.go` (`New` takes the data DB), `internal/cli/cli.go`, tests
+- [x] Change: typed ids (collection, doc id, rev, seq, body) parsed at the boundary; CAS put/create/delete in one data-DB transaction that bumps seq and per-site totals; list and feed pages; 410 when `since` is above 0 and below `purged_seq`; per-owner in-process lock held by version admission and data writes; owner usage adds data bytes; reconciler purges tombstones after 30 days and removes rows of sites missing from the main DB. Data-DB step 2 indexes tombstones for the purge and live docs for the list and limit checks; the orphan sweep reads one page and drops at most 10 sites per pass, in chunks.
+- [x] Result: owner usage equals S3 version bytes plus `SUM(bytes)` of live docs of their sites (`TestDataQuotaAtBoundary`)
+- [x] Unit: two writers with the same rev give one 409; feed under concurrent writes misses nothing; 1 MiB and 10,000-doc and 64-collection boundaries; quota at the boundary with a publish and a data write racing; tombstone purge then old `since` gives 410; orphan sweep
+- [x] Live: n/a (no routes yet)
+- [x] Perf: CAS put p50 on a site with 10,000 docs, on disk, macOS M4 Max: 0.49 ms through the Host with a quota set, 0.40 ms for the data-DB transaction alone. The rollback-journal commit dominates (WAL 0.11 ms, in memory 0.07 ms); macOS fsync does not flush the drive cache, so Linux on proxy-a will be slower. EXPLAIN: list reads `data_docs_live`, feed `data_docs_feed`, purge `data_docs_tombstones` (`TestDataQueriesUseIndexes`)
 
 ## D3 content-host routes (T3)
 

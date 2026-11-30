@@ -49,7 +49,11 @@ func moveVersion(ctx context.Context, q execer, id domain.VersionID, from, to do
 // BeginVersion is AdmitVersion with no default quota: only a limit set for
 // the site's owner refuses it.
 func (m *DB) BeginVersion(ctx context.Context, site domain.SiteID, ver domain.VersionID, files []domain.VersionFile, leaseUntil, now time.Time) error {
-	return m.AdmitVersion(ctx, site, ver, files, leaseUntil, now, nil)
+	owner, err := m.SiteOwner(ctx, site)
+	if err != nil {
+		return err
+	}
+	return m.AdmitVersion(ctx, site, ver, files, leaseUntil, now, Admission{Owner: owner})
 }
 
 // beginVersion inserts an uploading version with the site's next seq, its

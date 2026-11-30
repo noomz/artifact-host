@@ -33,7 +33,7 @@ func (h *Host) Quotas(ctx context.Context, actor domain.Principal) ([]domain.Quo
 	for _, t := range actor.Teams {
 		owners = append(owners, domain.TeamOwner(t))
 	}
-	return h.Meta.Quotas(ctx, owners, h.DefaultQuota)
+	return h.quotas(ctx, owners)
 }
 
 // AllQuotas reports every user's quota, then every team's.
@@ -53,7 +53,7 @@ func (h *Host) AllQuotas(ctx context.Context) ([]domain.Quota, error) {
 	for _, t := range teams {
 		owners = append(owners, domain.TeamOwner(t.ID))
 	}
-	return h.Meta.Quotas(ctx, owners, h.DefaultQuota)
+	return h.quotas(ctx, owners)
 }
 
 // SetQuota sets an owner's limit, or with nil returns it to the default.
@@ -65,11 +65,46 @@ func (h *Host) SetQuota(ctx context.Context, actor domain.Principal, owner domai
 	if err := h.Meta.SetQuota(ctx, owner, limit); err != nil {
 		return domain.Quota{}, err
 	}
-	qs, err := h.Meta.Quotas(ctx, []domain.ProjectOwner{owner}, h.DefaultQuota)
+	qs, err := h.quotas(ctx, []domain.ProjectOwner{owner})
 	if err != nil {
 		return domain.Quota{}, err
 	}
 	return qs[0], nil
+}
+
+// quotas reports each owner's quota with usage counting the live data bytes
+// of the owner's sites as well as the main DB (site-data V7). A usage that is
+// unknown while inventory is pending stays unknown.
+func (h *Host) quotas(ctx context.Context, owners []domain.ProjectOwner) ([]domain.Quota, error) {
+	qs, err := h.Meta.Quotas(ctx, owners, h.DefaultQuota)
+	if err != nil {
+		return nil, err
+	}
+	bytes, err := h.Data.SiteBytes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]domain.SiteID, 0, len(bytes))
+	for id := range bytes {
+		ids = append(ids, id)
+	}
+	ownerOf, err := h.Meta.SiteOwners(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	data := map[domain.ProjectOwner]int64{}
+	for id, n := range bytes {
+		if o, ok := ownerOf[id]; ok {
+			data[o] += n
+		}
+	}
+	for i, q := range qs {
+		if q.Usage != nil {
+			u := *q.Usage + data[q.Owner]
+			qs[i].Usage = &u
+		}
+	}
+	return qs, nil
 }
 
 // forgetRefused removes a new artifact whose first version the quota

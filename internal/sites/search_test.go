@@ -35,7 +35,7 @@ INSERT INTO versions VALUES ('v1', 's');`)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	h := New(db, blob.NewMemory())
+	h := New(db, testDataDB(t), blob.NewMemory())
 	ctx := context.Background()
 	for _, key := range []string{"s/v1/index.html", "s/v1/a/app.js"} {
 		if err := h.Blob.Put(ctx, key, []byte("x"), ""); err != nil {

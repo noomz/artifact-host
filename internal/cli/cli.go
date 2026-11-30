@@ -136,7 +136,7 @@ func cmdServe(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	h := sites.New(db, s3)
+	h := sites.New(db, data, s3)
 	h.Retention = retention
 	h.DefaultQuota = defaultQuota
 	if raw := os.Getenv("ARTIFACT_HOST_RENDERER_URL"); raw != "" {

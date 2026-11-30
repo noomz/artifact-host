@@ -29,7 +29,7 @@ func TestSearchAndListPastOnePage(t *testing.T) {
 	if err := db.CreateUser(ctx, "alice", "alice", httpapi.TokenHash("alice-token")); err != nil {
 		t.Fatal(err)
 	}
-	host := sites.New(db, blob.NewMemory())
+	host := sites.New(db, testDataDB(t), blob.NewMemory())
 	const n = 205
 	for i := range n {
 		name := fmt.Sprintf("page %03d", i)

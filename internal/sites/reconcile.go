@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/noomz/artifact-host/internal/domain"
@@ -53,6 +54,7 @@ func (h *Host) Reconcile(ctx context.Context) error {
 			errs = append(errs, h.underLock(site, func() error { return h.prune(ctx, site) }))
 		}
 	}
+	errs = append(errs, h.purgeTombstones(ctx, now), h.sweepData(ctx))
 	roots, err := h.Meta.DeletingRoots(ctx)
 	errs = append(errs, err)
 	for _, root := range roots {
@@ -66,6 +68,68 @@ func (h *Host) Reconcile(ctx context.Context) error {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
+}
+
+// Bounds of one reconcile pass over the data DB.
+const (
+	purgeBatch   = 500
+	purgeBatches = 20
+	sweepPage    = 500
+	sweepDrops   = 10
+	dropChunk    = 1000
+)
+
+// purgeTombstones deletes tombstones older than domain.TombstoneTTL, up to
+// purgeBatches transactions of purgeBatch each, so writers interleave and a
+// backlog drains over several passes (site-data V5).
+func (h *Host) purgeTombstones(ctx context.Context, now time.Time) error {
+	cutoff := now.Add(-domain.TombstoneTTL)
+	for range purgeBatches {
+		n, err := h.Data.PurgeTombstones(ctx, cutoff, purgeBatch)
+		if err != nil || n < purgeBatch {
+			return err
+		}
+	}
+	return nil
+}
+
+// sweepData removes the data of sites that no longer exist in the main DB,
+// so a crash between a site's delete and its data's converges (site-data
+// V11). Each pass reads one page of sweepPage data-DB sites from where the
+// last pass stopped, asks the main DB about them, and drops at most
+// sweepDrops of the missing ones; the rest wait for later passes. A write
+// that lands after its site's delete leaves a row a later pass removes.
+func (h *Host) sweepData(ctx context.Context) error {
+	h.sweepMu.Lock()
+	defer h.sweepMu.Unlock()
+	ids, err := h.Data.DataSites(ctx, h.sweepAfter, sweepPage)
+	if err != nil {
+		return err
+	}
+	live, err := h.Meta.ExistingSites(ctx, ids)
+	if err != nil {
+		return err
+	}
+	next := domain.SiteID("")
+	if len(ids) == sweepPage {
+		next = ids[len(ids)-1]
+	}
+	dropped := 0
+	for i, id := range ids {
+		if slices.Contains(live, id) {
+			continue
+		}
+		if dropped == sweepDrops {
+			next = ids[i-1]
+			break
+		}
+		if err := h.Data.DropSite(ctx, id, dropChunk); err != nil {
+			return err
+		}
+		dropped++
+	}
+	h.sweepAfter = next
+	return nil
 }
 
 // RunReconciler runs Reconcile now and then every interval until ctx ends.

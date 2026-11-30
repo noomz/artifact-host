@@ -99,8 +99,12 @@ func TestDataDBFreshThenReopen(t *testing.T) {
 	if err := d.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if got := appliedIDs(t, path); !reflect.DeepEqual(got, []int{1}) {
-		t.Fatalf("applied %v, want [1]", got)
+	var want []int
+	for _, s := range dataMigrations {
+		want = append(want, s.id)
+	}
+	if got := appliedIDs(t, path); !reflect.DeepEqual(got, want) {
+		t.Fatalf("applied %v, want %v", got, want)
 	}
 	first := dataAppliedAt(t, path)
 	d, err = OpenData(path)

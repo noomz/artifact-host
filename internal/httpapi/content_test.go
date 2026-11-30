@@ -46,7 +46,7 @@ func newContentFixture(t *testing.T) *contentFixture {
 			t.Fatal(err)
 		}
 	}
-	srv := New(sites.New(db, blob.NewMemory()), "admintok", "https://artifacts.test")
+	srv := New(sites.New(db, testDataDB(t), blob.NewMemory()), "admintok", "https://artifacts.test")
 	srv.ContentDomain = contentZone
 	// httptest requests come from 192.0.2.1. Trusting it as the proxy keeps
 	// loginReq.ip on the production path: nginx's X-Forwarded-For.

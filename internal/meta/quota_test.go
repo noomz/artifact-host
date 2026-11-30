@@ -49,7 +49,11 @@ func must(t *testing.T, err error) {
 
 func (f quotaFixture) admit(site domain.SiteID, ver domain.VersionID, size int64, limit *int64) error {
 	files := []domain.VersionFile{{Path: "index.html", Size: size, ContentType: "text/html"}}
-	return f.db.AdmitVersion(f.ctx, site, ver, files, f.now.Add(time.Minute), f.now, limit)
+	owner, err := f.db.SiteOwner(f.ctx, site)
+	if err != nil {
+		return err
+	}
+	return f.db.AdmitVersion(f.ctx, site, ver, files, f.now.Add(time.Minute), f.now, Admission{Owner: owner, DefaultLimit: limit})
 }
 
 func (f quotaFixture) quota(t *testing.T, o domain.ProjectOwner, def *int64) domain.Quota {

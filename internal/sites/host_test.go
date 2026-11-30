@@ -26,7 +26,7 @@ func setup(t *testing.T) (*Host, domain.Principal) {
 	if err := db.CreateUser(ctx, user, "ada", []byte("hash1")); err != nil {
 		t.Fatal(err)
 	}
-	h := New(db, blob.NewMemory())
+	h := New(db, testDataDB(t), blob.NewMemory())
 	return h, domain.Principal{User: user}
 }
 

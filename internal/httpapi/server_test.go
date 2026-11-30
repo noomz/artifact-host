@@ -24,7 +24,7 @@ func testServer(t *testing.T) (*Server, *httptest.Server, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	h := sites.New(db, blob.NewMemory())
+	h := sites.New(db, testDataDB(t), blob.NewMemory())
 	s := New(h, "admintok", "http://test")
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)

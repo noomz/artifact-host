@@ -29,7 +29,7 @@ func BenchmarkServeChain(b *testing.B) {
 	if err := db.CreateUser(context.Background(), "owner", "owner", TokenHash("owner-token")); err != nil {
 		b.Fatal(err)
 	}
-	h := New(sites.New(db, blob.NewMemory()), "admintok", "http://bench").Handler()
+	h := New(sites.New(db, testDataDB(b), blob.NewMemory()), "admintok", "http://bench").Handler()
 	call := func(method, path, body string, headers map[string]string) *httptest.ResponseRecorder {
 		var r *http.Request
 		if body == "" {

@@ -2,6 +2,8 @@ package sites
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/noomz/artifact-host/internal/domain"
@@ -93,4 +95,66 @@ func (l *siteLocks) stopUploads(id domain.SiteID) {
 		u.cancel()
 		<-u.done
 	}
+}
+
+// ownerLocks is the per-owner lock of site-data V7. The main DB and the data
+// DB share no transaction, so version admission and every data write hold
+// the lock of the site's owner across read-check-write, which makes the
+// owner's usage (main DB plus live data bytes) exact. Lock order: a site
+// lock before any owner lock, never the reverse.
+type ownerLocks struct {
+	mu     sync.Mutex
+	owners map[domain.ProjectOwner]*ownerSlot
+}
+
+type ownerSlot struct {
+	lock sync.Mutex
+	refs int // holders and waiters; guarded by ownerLocks.mu
+}
+
+// lock blocks until the caller holds the lock of every owner given. It takes
+// them in one order whatever order they come in, so two callers that each
+// need the same two owners, as a move from one owner to another does, never
+// deadlock.
+func (l *ownerLocks) lock(owners ...domain.ProjectOwner) (unlock func()) {
+	owners = slices.Clone(owners)
+	slices.SortFunc(owners, func(a, b domain.ProjectOwner) int { return strings.Compare(ownerKey(a), ownerKey(b)) })
+	owners = slices.Compact(owners)
+	l.mu.Lock()
+	if l.owners == nil {
+		l.owners = map[domain.ProjectOwner]*ownerSlot{}
+	}
+	slots := make([]*ownerSlot, len(owners))
+	for i, o := range owners {
+		s := l.owners[o]
+		if s == nil {
+			s = &ownerSlot{}
+			l.owners[o] = s
+		}
+		s.refs++
+		slots[i] = s
+	}
+	l.mu.Unlock()
+	for _, s := range slots {
+		s.lock.Lock()
+	}
+	return func() {
+		for i := len(slots) - 1; i >= 0; i-- {
+			slots[i].lock.Unlock()
+		}
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		for i, s := range slots {
+			if s.refs--; s.refs == 0 {
+				delete(l.owners, owners[i])
+			}
+		}
+	}
+}
+
+func ownerKey(o domain.ProjectOwner) string {
+	if o.User() != "" {
+		return "u:" + string(o.User())
+	}
+	return "t:" + string(o.Team())
 }

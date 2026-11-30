@@ -28,7 +28,7 @@ func passwordFixture(t *testing.T) (*sites.Host, domain.SiteID) {
 	if err := db.CreateUser(ctx, "alice", "Alice", httpapi.TokenHash("token")); err != nil {
 		t.Fatal(err)
 	}
-	host := sites.New(db, blob.NewMemory())
+	host := sites.New(db, testDataDB(t), blob.NewMemory())
 	out, err := host.Publish(ctx, domain.Principal{User: "alice"}, sites.PublishIn{
 		Visibility: domain.VisOwner,
 		Files:      []domain.File{{Path: "index.html", Body: []byte("x")}},

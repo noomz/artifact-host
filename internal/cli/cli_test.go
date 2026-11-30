@@ -23,7 +23,7 @@ func TestPublishListAndRename(t *testing.T) {
 	if err := db.CreateUser(context.Background(), "alice", "Alice", httpapi.TokenHash("token")); err != nil {
 		t.Fatal(err)
 	}
-	server := httpapi.New(sites.New(db, blob.NewMemory()), "admin", "")
+	server := httpapi.New(sites.New(db, testDataDB(t), blob.NewMemory()), "admin", "")
 	ts := httptest.NewServer(server.Handler())
 	defer ts.Close()
 	server.BaseURL = ts.URL

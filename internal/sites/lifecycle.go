@@ -35,8 +35,7 @@ func (h *Host) publishVersion(ctx context.Context, site domain.SiteID, files []d
 			log.Printf("prune %s before publish: %v", site, err)
 		}
 	}
-	now := h.now()
-	if err := h.Meta.AdmitVersion(ctx, site, ver, inventory, now.Add(h.lease), now, h.DefaultQuota); err != nil {
+	if err := h.admit(ctx, site, ver, inventory); err != nil {
 		unlock()
 		return "", err
 	}
@@ -64,6 +63,24 @@ func (h *Host) publishVersion(ctx context.Context, site domain.SiteID, files []d
 		}
 	}
 	return ver, nil
+}
+
+// admit begins the version if its owner's quota admits it. It holds the
+// owner's lock, so the owner's live data bytes cannot change between the read
+// here and the admission (site-data V7). The caller holds the site lock.
+func (h *Host) admit(ctx context.Context, site domain.SiteID, ver domain.VersionID, inventory []domain.VersionFile) error {
+	owner, unlock, err := h.lockSiteOwner(ctx, site)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	data, err := h.ownerDataBytes(ctx, owner)
+	if err != nil {
+		return err
+	}
+	now := h.now()
+	return h.Meta.AdmitVersion(ctx, site, ver, inventory, now.Add(h.lease), now,
+		meta.Admission{Owner: owner, DataBytes: data, DefaultLimit: h.DefaultQuota})
 }
 
 // upload puts the version's files while a goroutine renews its lease. A lost

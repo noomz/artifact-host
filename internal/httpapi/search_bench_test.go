@@ -133,7 +133,7 @@ func seededServer(tb testing.TB) http.Handler {
 		}
 	}
 	seedTree(tb, path)
-	s := New(sites.New(db, blob.NewMemory()), "admintok", "http://bench")
+	s := New(sites.New(db, testDataDB(tb), blob.NewMemory()), "admintok", "http://bench")
 	liftSearchGate(s)
 	return s.Handler()
 }

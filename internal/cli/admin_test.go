@@ -17,7 +17,7 @@ func TestAdminBackfillSizes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	ts := httptest.NewServer(httpapi.New(sites.New(db, blob.NewMemory()), "admin", "").Handler())
+	ts := httptest.NewServer(httpapi.New(sites.New(db, testDataDB(t), blob.NewMemory()), "admin", "").Handler())
 	defer ts.Close()
 	t.Setenv("ARTIFACT_HOST_URL", ts.URL)
 	t.Setenv("ARTIFACT_HOST_ADMIN_TOKEN", "admin")

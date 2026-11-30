@@ -3,6 +3,7 @@ package meta
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -24,15 +25,30 @@ CREATE INDEX versions_inventory_pending ON versions (id) WHERE bytes IS NULL;
 	return err
 }
 
+// ErrOwnerChanged is an admission whose site's owner is no longer the one
+// whose lock the caller holds.
+var ErrOwnerChanged = errors.New("site owner changed")
+
+// Admission is what a version admission checks against. Owner is the site's
+// owner as the caller read it before taking the owner's lock. DataBytes is
+// the owner's live data bytes in the data DB, read under that lock (site-data
+// V7). DefaultLimit applies when the owner has no limit of its own.
+type Admission struct {
+	Owner        domain.ProjectOwner
+	DataBytes    int64
+	DefaultLimit *int64
+}
+
 // AdmitVersion begins an uploading version (see beginVersion) if its owner's
 // quota admits it, all in one transaction, which begins IMMEDIATE, so no
 // other admission can run between the check and the insert (V14). The owner
-// is the owner of the site's project. Its limit is its quota_limits row, else
-// defaultLimit; with neither, nothing is checked. Usage counts every version
-// row, whatever its state, since a row stays until its files are deleted.
+// is the owner of the site's project; another owner than a.Owner is
+// ErrOwnerChanged. Its limit is its quota_limits row, else a.DefaultLimit;
+// with neither, nothing is checked. Usage counts every version row, whatever
+// its state, since a row stays until its files are deleted, plus a.DataBytes.
 // While any version lacks its inventory, nothing is enforced (V15). A refusal
 // is a *domain.QuotaError.
-func (m *DB) AdmitVersion(ctx context.Context, site domain.SiteID, ver domain.VersionID, files []domain.VersionFile, leaseUntil, now time.Time, defaultLimit *int64) error {
+func (m *DB) AdmitVersion(ctx context.Context, site domain.SiteID, ver domain.VersionID, files []domain.VersionFile, leaseUntil, now time.Time, a Admission) error {
 	tx, err := m.sql.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -42,7 +58,10 @@ func (m *DB) AdmitVersion(ctx context.Context, site domain.SiteID, ver domain.Ve
 	if err != nil {
 		return err
 	}
-	limit, err := limitOf(ctx, tx, owner, defaultLimit)
+	if owner != a.Owner {
+		return ErrOwnerChanged
+	}
+	limit, err := limitOf(ctx, tx, owner, a.DefaultLimit)
 	if err != nil {
 		return err
 	}
@@ -50,6 +69,9 @@ func (m *DB) AdmitVersion(ctx context.Context, site domain.SiteID, ver domain.Ve
 		usage, err := usageOf(ctx, tx, owner)
 		if err != nil {
 			return err
+		}
+		if usage != nil {
+			*usage += a.DataBytes
 		}
 		if add := sumSizes(files); usage != nil && *usage+add > *limit {
 			pending, err := inventoryPending(ctx, tx)
@@ -105,6 +127,81 @@ ON CONFLICT (`+col+`) DO UPDATE SET bytes = excluded.bytes`, id, *limit)
 		return err
 	}
 	return tx.Commit()
+}
+
+// OwnerQuota is an owner's quota counting the main DB only.
+func (m *DB) OwnerQuota(ctx context.Context, owner domain.ProjectOwner, defaultLimit *int64) (domain.Quota, error) {
+	return quotaOf(ctx, m.sql, owner, defaultLimit)
+}
+
+// SiteOwner is the owner of the site's project.
+func (m *DB) SiteOwner(ctx context.Context, site domain.SiteID) (domain.ProjectOwner, error) {
+	return siteOwner(ctx, m.sql, site)
+}
+
+// OwnerSites lists the ids of every artifact in the owner's projects.
+func (m *DB) OwnerSites(ctx context.Context, owner domain.ProjectOwner) ([]domain.SiteID, error) {
+	col, id := ownerColumn(owner)
+	rows, err := m.sql.QueryContext(ctx, `SELECT a.id FROM nodes p JOIN nodes a ON a.project_id = p.id
+WHERE p.kind = 'project' AND p.`+col+` = ? AND a.kind = 'artifact'`, id)
+	if err != nil {
+		return nil, err
+	}
+	return scanSiteIDs(rows)
+}
+
+// SiteOwners maps each of sites that exists to its owner.
+func (m *DB) SiteOwners(ctx context.Context, sites []domain.SiteID) (map[domain.SiteID]domain.ProjectOwner, error) {
+	ids, err := json.Marshal(sites)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := m.sql.QueryContext(ctx, `SELECT a.id, p.owner_user_id, p.owner_team_id
+FROM json_each(?) j JOIN nodes a ON a.id = j.value AND a.kind = 'artifact' JOIN nodes p ON p.id = a.project_id`, string(ids))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[domain.SiteID]domain.ProjectOwner{}
+	for rows.Next() {
+		var id domain.SiteID
+		var user, team sql.NullString
+		if err := rows.Scan(&id, &user, &team); err != nil {
+			return nil, err
+		}
+		if user.Valid {
+			out[id] = domain.UserOwner(domain.UserID(user.String))
+		} else {
+			out[id] = domain.TeamOwner(domain.TeamID(team.String))
+		}
+	}
+	return out, rows.Err()
+}
+
+// ExistingSites returns those of sites that have a row, deleting or not.
+func (m *DB) ExistingSites(ctx context.Context, sites []domain.SiteID) ([]domain.SiteID, error) {
+	ids, err := json.Marshal(sites)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := m.sql.QueryContext(ctx, `SELECT id FROM sites WHERE id IN (SELECT value FROM json_each(?))`, string(ids))
+	if err != nil {
+		return nil, err
+	}
+	return scanSiteIDs(rows)
+}
+
+func scanSiteIDs(rows *sql.Rows) ([]domain.SiteID, error) {
+	defer rows.Close()
+	var out []domain.SiteID
+	for rows.Next() {
+		var id domain.SiteID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
 }
 
 // quotaOf reads an owner's limit and usage, and whether the limit is

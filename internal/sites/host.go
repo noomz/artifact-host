@@ -8,6 +8,7 @@ import (
 	"mime"
 	"path"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -21,7 +22,9 @@ import (
 const ReservedDir = "__ah"
 
 type Host struct {
-	Meta      *meta.DB
+	Meta *meta.DB
+	// Data is site-data.db, the documents of site data.
+	Data      *meta.DataDB
 	Blob      blob.Store
 	Retention Retention
 	// DefaultQuota is the limit of an owner with none of its own; nil is none.
@@ -30,15 +33,19 @@ type Host struct {
 	Renderer Renderer
 
 	locks  siteLocks
-	thumbs thumbWorker
-	now    func() time.Time
-	lease  time.Duration
+	owners ownerLocks
+	// sweepAfter is where the next data sweep starts (see sweepData).
+	sweepMu    sync.Mutex
+	sweepAfter domain.SiteID
+	thumbs     thumbWorker
+	now        func() time.Time
+	lease      time.Duration
 	// thumbCommit bounds how long a thumbnail commit holds the site lock.
 	thumbCommit time.Duration
 }
 
-func New(m *meta.DB, b blob.Store) *Host {
-	return &Host{Meta: m, Blob: b, Retention: DefaultRetention, now: time.Now, lease: leaseTTL, thumbCommit: thumbCommitTTL}
+func New(m *meta.DB, d *meta.DataDB, b blob.Store) *Host {
+	return &Host{Meta: m, Data: d, Blob: b, Retention: DefaultRetention, now: time.Now, lease: leaseTTL, thumbCommit: thumbCommitTTL}
 }
 
 type PublishIn struct {
