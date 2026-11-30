@@ -11,8 +11,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/noomz/artifact-host/internal/blob"
@@ -148,19 +151,47 @@ func cmdServe(args []string) int {
 			return 2
 		}
 		h.Renderer = r
-		go h.RunThumbs(context.Background())
 	}
-	go h.RunReconciler(context.Background(), 10*time.Minute)
+	// SIGINT or SIGTERM drains requests and stops the workers, then returns,
+	// so the deferred Close calls flush both DB files.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	var workers sync.WaitGroup
+	if h.Renderer != nil {
+		workers.Add(1)
+		go func() { defer workers.Done(); h.RunThumbs(ctx) }()
+	}
+	workers.Add(1)
+	go func() { defer workers.Done(); h.RunReconciler(ctx, 10*time.Minute) }()
 	srv := httpapi.New(h, admin, *base)
 	srv.ContentDomain = content
 	srv.TrustedProxies = trusted
 	if len(trusted) == 0 {
 		fmt.Fprintln(os.Stderr, "ARTIFACT_HOST_TRUSTED_PROXIES is empty: X-Forwarded-For is ignored and login limits count the peer address")
 	}
+	server := &http.Server{Addr: *listen, Handler: srv.Handler()}
+	served := make(chan error, 1)
+	go func() { served <- server.ListenAndServe() }()
 	fmt.Fprintf(os.Stderr, "listening %s\n", *listen)
-	if err := http.ListenAndServe(*listen, srv.Handler()); err != nil {
+	select {
+	case err := <-served:
 		fmt.Fprintln(os.Stderr, err)
 		return 1
+	case <-ctx.Done():
+	}
+	fmt.Fprintln(os.Stderr, "shutting down")
+	// Under Docker's 10 s stop grace period.
+	drain, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	if err := server.Shutdown(drain); err != nil {
+		fmt.Fprintln(os.Stderr, "shutdown:", err)
+	}
+	done := make(chan struct{})
+	go func() { workers.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-drain.Done():
+		fmt.Fprintln(os.Stderr, "shutdown: workers still running")
 	}
 	return 0
 }
