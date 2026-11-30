@@ -431,13 +431,13 @@ WHERE site_id = ? AND deleted = 0 GROUP BY collection ORDER BY collection`, site
 }
 
 // ClearSite deletes a site's docs, or with c one collection's, tombstones
-// included, up to chunk rows per transaction. Each chunk lowers the site's
-// totals in its own transaction, so a clear cut short leaves them right and
-// the freed bytes count at once (V7). It writes no tombstones: a last
-// transaction takes the site's next seq and raises purged_seq to it, so a
-// feed asked for any earlier seq is ErrResync and every poller reloads its
-// list (V5). The site's row stays, so seq never goes back. The caller holds
-// the owner's lock, so no write lands between chunks.
+// included, up to chunk rows per transaction. It writes no tombstones: each
+// chunk lowers the site's totals and takes the site's next seq as
+// purged_seq in its own transaction, so the freed bytes count at once (V7)
+// and a feed asked for any earlier seq is ErrResync, sending every poller to
+// reload its list (V5), even when the clear is cut short. The site's row
+// stays, so seq never goes back. The caller holds the owner's lock, so no
+// write lands between chunks.
 func (d *DataDB) ClearSite(ctx context.Context, site domain.SiteID, c *domain.Collection, chunk int) error {
 	sel, args := `SELECT rowid FROM data_docs WHERE site_id = ? LIMIT ?`, []any{site, chunk}
 	if c != nil {
@@ -449,15 +449,14 @@ func (d *DataDB) ClearSite(ctx context.Context, site domain.SiteID, c *domain.Co
 			return err
 		}
 		if n < chunk {
-			break
+			return nil
 		}
 	}
-	_, err := d.sql.ExecContext(ctx, `UPDATE data_sites SET purged_seq = next_seq, next_seq = next_seq + 1 WHERE site_id = ?`, site)
-	return err
 }
 
-// clearChunk deletes the rows sel picks and takes their bytes and live docs
-// off the site's totals, in one transaction.
+// clearChunk deletes the rows sel picks, takes their bytes and live docs off
+// the site's totals, and raises purged_seq past every seq a poller holds, in
+// one transaction.
 func (d *DataDB) clearChunk(ctx context.Context, site domain.SiteID, sel string, args []any) (int, error) {
 	tx, err := d.sql.BeginTx(ctx, nil)
 	if err != nil {
@@ -490,7 +489,8 @@ func (d *DataDB) clearChunk(ctx context.Context, site domain.SiteID, sel string,
 	if n == 0 {
 		return 0, nil
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE data_sites SET bytes = bytes - ?, docs = docs - ? WHERE site_id = ?`, bytes, live, site); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE data_sites SET bytes = bytes - ?, docs = docs - ?,
+  purged_seq = next_seq, next_seq = next_seq + 1 WHERE site_id = ?`, bytes, live, site); err != nil {
 		return 0, err
 	}
 	return n, tx.Commit()

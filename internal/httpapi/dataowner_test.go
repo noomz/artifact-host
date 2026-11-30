@@ -144,8 +144,11 @@ func TestOwnerDataSwitchAndPublic(t *testing.T) {
 	check("off")
 	ada.want(http.StatusNoContent, "PATCH", site, `{"data":"on","visibility":"public"}`, json)
 	check("public")
+	if st := decode[dataStatusJSON](t, ada.want(http.StatusOK, "DELETE", site+"/data", nil, nil)); st.Docs != 0 {
+		t.Fatalf("clear while public %+v", st)
+	}
 	ada.want(http.StatusNoContent, "PATCH", site, `{"visibility":"owner"}`, json)
-	ada.want(http.StatusOK, "GET", site+"/data/notes/seed", nil, nil)
+	ada.want(http.StatusNotFound, "GET", site+"/data/notes/seed", nil, nil)
 }
 
 func exportLines(t *testing.T, b []byte) []exportLineJSON {
