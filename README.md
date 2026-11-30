@@ -49,6 +49,93 @@ Public sites and sites with a grant are served from their own host, `https://SIT
 
 The password is never a flag value, and neither the password nor the link token is stored or logged in plain text. Only the site owner can set grants. Team members cannot. Password attempts are limited to 5 failures per 15 minutes per site and IP. The IP is the peer address, or the last `X-Forwarded-For` entry when the peer is listed in `ARTIFACT_HOST_TRUSTED_PROXIES` (CIDRs or IPs, comma-separated). Empty means `X-Forwarded-For` is ignored. `deploy/docker-compose.yml` pins its networks and trusts only the default network's gateway, which is where nginx's requests come from.
 
+## Projects and folders
+
+Every site is an artifact inside a project, optionally inside folders. A project belongs to one user or one team. Folders nest at most 5 deep. Each user has a `Default` project. It holds new sites published without `--project`, and you cannot rename or delete it. Upgrading puts every existing site in its owner's `Default` project, with the same id, URL, visibility, and grants.
+
+```bash
+ah project create "Reports"                    # prints the project, with its id
+ah project create "Shared" --team TEAM_ID      # owned by a team; any member may write
+ah folder create PROJECT_ID "Q4" --parent FOLDER_ID   # omit --parent to create at the project top
+ah publish --project PROJECT_ID --folder FOLDER_ID ./site
+ah move SITE_OR_FOLDER_ID --to PROJECT_OR_FOLDER_ID
+ah project list                                # your projects as trees, with tags
+ah project rename PROJECT_ID "New name"
+ah project delete PROJECT_ID --recursive       # without --recursive, a non-empty project gives 409
+```
+
+Republish with `--site` and no `--project` or `--folder` to keep the site where it is. Folders cannot move to another project, and nothing moves to a project with another owner. The project owner user, any member of the owning team, and admin can write. Only the owner user or owning team members can set a password or link.
+
+## Visibility per level
+
+Projects and folders take `public`, `team`, `owner`, or `inherit` (no restriction of their own). Sites take `public`, `team`, or `owner`. A reader must pass the visibility of the site and of every folder and project above it, so a level can narrow access but never widen it. `owner` means the project's owner user, or any member of the owning team.
+
+```bash
+ah project create "Private" --visibility owner
+curl -X PATCH -H "Authorization: Bearer $ARTIFACT_HOST_TOKEN" \
+  -d '{"visibility":"team","team_id":"TEAM_ID"}' $ARTIFACT_HOST_URL/v1/folders/FOLDER_ID
+```
+
+A password or link on a site opens that site even when a project or folder above it is restricted. It never opens other sites, folders, or the project. A site is served anonymously on its content host only when every level above it is `public` or `inherit`. A public site under a restricted folder gives 404 to anonymous readers. Changing visibility or moving a site so that a site with a password or link becomes effectively public fails with 400. Remove the grants first.
+
+## Tags
+
+Tag projects, folders, sites, and files of a site's current version. Tags are trimmed and lowercased, 1 to 50 characters, with no `/`. Each node or file takes at most 20.
+
+```bash
+ah tag add NODE_ID draft q4
+ah tag rm NODE_ID draft
+ah tag add SITE_ID --path charts/sales.html chart
+```
+
+`ah tag` prints the target's tags after the last change. A file tag stays when you republish. It is hidden while the path is missing from the current version, and it returns with the path.
+
+## Search
+
+`ah search` finds projects, folders, sites, and files by name or file path (case-insensitive substring) and by tags. Multiple `--tag` values must all match.
+
+```bash
+ah search report --tag q4 --kind artifact --in PROJECT_ID
+```
+
+Results include only items you can read without a grant, in projects that you or your teams own, or shared with one of your teams through `team` visibility. Other users' public sites are not included. Each item has `kind`, `id` (for a file, its site's id), `name`, `path`, `tags`, `file_path` for files, and `url` for sites and files. Site items also have `thumbnail_url` when you can open that site's thumbnail now. Items from `GET /v1/sites` and `ah list` get the same field. The API returns pages of 200 with `next_cursor`, and `ah search` follows every page and prints one JSON array. Each caller runs one search at a time, at most 5 a second after a burst of 10. Past that the server answers 429 with `Retry-After`, and `ah search` waits and retries.
+
+## Quota
+
+A project's owner, user or team, pays for the bytes of every stored version of its sites. A publish that would go over the limit fails with 413 `{"error":"quota_exceeded","usage":N,"limit":N}` and writes nothing to S3.
+
+```bash
+ah quota                          # usage and limit for you and your teams; usage null = not yet measured
+ah quota set team TEAM_ID 10GiB   # admin token; sizes are bytes or whole KiB, MiB, GiB, TiB
+ah quota set user USER_ID default # back to ARTIFACT_HOST_DEFAULT_QUOTA
+ah admin backfill-sizes           # admin token; measure sites published before the upgrade now
+```
+
+Limits are not enforced until every pre-upgrade version is measured (`enforced` in the output). The reconciler measures them every 10 minutes. Each site keeps `ARTIFACT_HOST_KEEP_VERSIONS` versions (default 5). Old versions are deleted from S3 only when `ARTIFACT_HOST_PRUNE=on`. Keep it `off` until you no longer need to roll back to a DB backup. `/admin` shows a Quotas section where admin can set limits.
+
+## Thumbnails
+
+With `ARTIFACT_HOST_RENDERER_URL` set, `ah` draws a PNG of each new site version in a headless Chromium sidecar. The page can load only its own files and the allowed CDNs. Publish never waits on the renderer.
+
+```bash
+ah publish --no-thumbnail ./site      # or --thumbnail; omitted keeps the site's setting
+curl -X PATCH -H "Authorization: Bearer $ARTIFACT_HOST_TOKEN" \
+  -d '{"thumbnails":"off"}' $ARTIFACT_HOST_URL/v1/projects/PROJECT_ID
+curl -H "Authorization: Bearer $ARTIFACT_HOST_TOKEN" -o thumb.png $ARTIFACT_HOST_URL/v1/sites/SITE_ID/thumbnail
+```
+
+The `thumbnails` setting is `on`, `off`, or `inherit` on any project, folder, or site. The nearest `on` or `off` wins, and the default is `on`. `off` stops new renders and hides existing thumbnails. The thumbnail endpoint gives 404 when the renderer is off, you cannot read the site, the setting is `off`, or no thumbnail exists yet. While a new version renders, the previous version's thumbnail shows. `/admin` shows thumbnails in the site list.
+
+## Config
+
+| Variable | Meaning |
+| --- | --- |
+| `ARTIFACT_HOST_DEFAULT_QUOTA` | Limit for owners with none of their own, like `5GiB`. Empty means no limit. |
+| `ARTIFACT_HOST_KEEP_VERSIONS` | Versions kept per site, at least 1. Default 5. |
+| `ARTIFACT_HOST_PRUNE` | `on` deletes versions past `KEEP_VERSIONS`. Default `off`. |
+| `ARTIFACT_HOST_RENDERER_URL` | Chromium DevTools URL of the renderer sidecar, like `http://renderer:9222`. Empty turns thumbnails off. |
+| `ARTIFACT_HOST_TRUSTED_PROXIES` | CIDRs or IPs whose `X-Forwarded-For` is read. Empty ignores the header. A bad entry stops `serve` with exit 2. |
+
 ## API
 
 | Method | Path | Who |
@@ -56,9 +143,25 @@ The password is never a flag value, and neither the password nor the link token 
 | `POST` | `/v1/users` | admin token, JSON `{"name"}` |
 | `POST` | `/v1/teams` | admin |
 | `POST` | `/v1/teams/{id}/members` | admin, JSON `{"user_id"}` |
-| `POST` | `/v1/sites` | user token, tar body, headers `Visibility`, optional `Site-Id`, `Team-Id`, `Site-Name` (URL query-encoded UTF-8) |
-| `GET` | `/v1/sites` | user token; optional query `name`, `visibility`, `scope` (`all`, `owned`, `team`) |
-| `PATCH` | `/v1/sites/{id}` | owner user token, JSON `{"name":"New name"}`; empty name clears |
+| `POST` | `/v1/sites` | user token, tar body, headers `Visibility`, optional `Site-Id`, `Team-Id`, `Site-Name` (URL query-encoded UTF-8), `Project-Id`, `Folder-Id`, `Thumbnails` (`on` or `off`); 413 over quota |
+| `GET` | `/v1/sites` | user token; optional query `name`, `visibility`, `scope` (`all`, `owned`, `team`); items carry `thumbnail_url` when you can open the thumbnail |
+| `PATCH` | `/v1/sites/{id}` | writer, JSON with any of `name` (empty clears), `parent_id`, `visibility`, `team_id`, `thumbnails`; 204 |
+| `DELETE` | `/v1/sites/{id}` | writer |
+| `GET` | `/v1/sites/{id}/thumbnail` | user token that can read the site (grants do not count); PNG, `Cache-Control: private, no-store` |
+| `PUT`, `DELETE` | `/v1/sites/{id}/file-tags/{tag}?path=P` | writer; returns `{"tags"}` |
+| `POST` | `/v1/projects` | user token, JSON `{"name"}`, optional `owner_team_id`, `visibility`, `team_id` |
+| `GET` | `/v1/projects` | user token; project trees you may see, with tags |
+| `PATCH` | `/v1/projects/{id}` | writer, JSON with any of `name`, `visibility`, `team_id`, `thumbnails`; 204 |
+| `DELETE` | `/v1/projects/{id}` | writer; `?recursive=true` when not empty |
+| `POST` | `/v1/projects/{id}/folders` | writer, JSON `{"name"}`, optional `parent_id`, `visibility`, `team_id` |
+| `GET` | `/v1/folders/{id}` | user token; folder tree |
+| `PATCH` | `/v1/folders/{id}` | writer, JSON with any of `name`, `parent_id`, `visibility`, `team_id`, `thumbnails`; 204 |
+| `DELETE` | `/v1/folders/{id}` | writer; `?recursive=true` when not empty |
+| `PUT`, `DELETE` | `/v1/nodes/{id}/tags/{tag}` | writer; returns `{"tags"}` |
+| `GET` | `/v1/search` | user token; query `q`, `tag` (repeatable), `kind` (`project`, `folder`, `artifact`, `file`), `in`, `cursor`; `{items, next_cursor}` |
+| `GET` | `/v1/quota` | user token: you and your teams; admin: every user and team |
+| `PUT` | `/v1/quotas/{user\|team}/{id}` | admin, JSON `{"bytes": N}`, `"1GiB"`, or `null` for the default |
+| `POST` | `/v1/admin/backfill-sizes` | admin |
 | `PUT` | `/v1/sites/{id}/password` | owner, JSON `{"password"}` (8 to 1024 bytes) |
 | `DELETE` | `/v1/sites/{id}/password` | owner |
 | `POST` | `/v1/sites/{id}/links` | owner, JSON `{"label","expires_in"}`, `expires_in` like `7d` or `12h` (default `7d`); URL returned once |
@@ -67,6 +170,9 @@ The password is never a flag value, and neither the password nor the link token 
 | `GET` | `/s/{id}/...` | ACL on the site; anonymous on a public or granted site gets 302 to the content host |
 | `GET` | `https://{id}.u.artifacts.noomz.space/...` | content host: anyone on a public site, password or link session otherwise |
 | `GET`, `POST` | `/__ah/login`, `/__ah/link/{token}` | content host only; viewer forms |
+| `GET` | `/admin/thumbs/{id}` | admin session |
+
+"Writer" is the project owner user, a member of the owning team, or admin.
 
 ## Deploy
 
@@ -74,6 +180,8 @@ Production on proxy-a is `https://artifacts.noomz.space`, with content hosts und
 
 1. `deploy/setup-wildcard-cert.sh` (once, safe to re-run): the IAM user `artifact-host-certbot` may change only the `_acme-challenge.u.artifacts.noomz.space` TXT record. Its key goes in `/root/.aws/credentials` on the host, never in the app's `.env`. The script also issues the `*.u.artifacts.noomz.space` cert through `certbot-dns-route53` (it renews and reloads nginx by itself) and sets the wildcard A record in Route 53.
 2. `deploy/bootstrap-proxy-a.sh` (first install) or `deploy/rebuild-proxy-a.sh` (push HEAD first). Both run `deploy/install-proxy-a.sh` on the host. That script stops if the wildcard cert is missing, then installs `nginx-http.conf` for the main host and `nginx-content.conf` for content hosts. It ends by checking `/healthz` and a 404 from an unknown content host.
+
+The first deploy of the hierarchy release pins the compose networks to `172.28.70.0/24` and `172.28.71.0/24`. Before it, check that nginx on proxy-a reaches `ah` from `172.28.70.1`, then run `docker compose down` once (no `-v`) on the host so the new subnets apply. The install script copies `artifact-host.db*` to `/opt/artifact-host/backups/<UTC time>/` before it starts the new container.
 
 `nginx-content.conf` turns off access and error logs for `/__ah/link/`, and turns off logging on the plain-HTTP redirect, since those paths hold link tokens. `go test ./deploy` checks this and that all deploy files name the same content domain.
 

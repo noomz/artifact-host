@@ -26,6 +26,19 @@ If `ah` is not on PATH, POST a tar of the directory to `$ARTIFACT_HOST_URL/v1/si
 
 5. Give the user the JSON `url` field. Do not paste the token.
 
+## Organize, tag, and find
+
+Use these only when the user asks for a project, folder, tag, or search. Without `--project`, a new site goes to the publisher's `Default` project.
+
+- Projects: `ah project list` prints your project trees with ids. `ah project create "NAME"` makes one; add `--team TEAM_ID` for a team-owned project and `--visibility owner|team|public|inherit` to restrict it.
+- Folders: `ah folder create PROJECT_ID "NAME"`, with `--parent FOLDER_ID` to nest (5 levels at most).
+- Publish into one: `ah publish --project PROJECT_ID --folder FOLDER_ID ./DIR`. Move later with `ah move SITE_ID --to FOLDER_ID`.
+- Visibility narrows at each level. A `public` site in an `owner` folder is not public. Tell the user who can read it.
+- Tags: `ah tag add ID TAG...`, `ah tag rm ID TAG...`. For a file of a site, add `--path FILE`. Tags are lowercased, 1 to 50 characters, no `/`, at most 20 per item.
+- Search: `ah search [TEXT] [--tag T]... [--kind project|folder|artifact|file] [--in NODE_ID]` prints one JSON array. It finds only items in projects you or your teams own, or shared with your team. It waits out rate limits by itself.
+- Thumbnails: `--no-thumbnail` on publish skips the preview. Artifact items in search and `ah list` have `thumbnail_url` when a thumbnail is available to you. Fetch it with the bearer token.
+- Quota: `ah quota` prints `usage` and `limit` in bytes for you and your teams. A publish over the limit fails with 413 `quota_exceeded`. Tell the user. Do not delete their sites to make room.
+
 ## Share a private page without an account
 
 Only for `owner` or `team` sites, and only the site owner's token can do it. Public sites reject grants. Password and link can be used alone or together.
@@ -40,6 +53,6 @@ If the server says passwords and share links need `ARTIFACT_HOST_CONTENT_DOMAIN`
 ## Do not
 
 - Do not upload `.git` or secrets.
-- Do not claim the page is private if visibility is `public`.
+- Do not claim the page is private if visibility is `public`. Do not claim it is public if a project or folder above it is restricted.
 - Do not make a site `public` to share it with someone who lacks an account. Use a password or link.
 - Do not use the vendor artifact share button as a substitute when the user asked for artifact-host.
