@@ -58,12 +58,14 @@ compose=(sudo docker compose -f "$ROOT/src/deploy/docker-compose.yml" --project-
 "${compose[@]}" pull renderer
 # V16: the new binary migrates the DB on start, so copy it first. The image has
 # no sqlite3, so stop the only writer and copy the files, journal included.
+# site-data.db is the second DB file (site-data §C) and is copied with it.
 "${compose[@]}" stop
 DB="$ROOT/data/artifact-host.db"
 if sudo test -f "$DB"; then
   backup="$ROOT/backups/$(date -u +%Y%m%dT%H%M%SZ)"
   sudo mkdir -p "$backup"
   sudo find "$ROOT/data" -maxdepth 1 -name 'artifact-host.db*' -exec cp -a {} "$backup/" \;
+  sudo find "$ROOT/data" -maxdepth 1 -name 'site-data.db*' -exec cp -a {} "$backup/" \;
   echo "backed up $DB to $backup"
 fi
 "${compose[@]}" up -d

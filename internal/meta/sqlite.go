@@ -18,6 +18,15 @@ type DB struct {
 }
 
 func Open(path string) (*DB, error) {
+	db, err := openSQLite(path, migrations)
+	if err != nil {
+		return nil, err
+	}
+	return &DB{sql: db}, nil
+}
+
+// openSQLite opens one SQLite file with one connection and applies steps.
+func openSQLite(path string, steps []migration) (*sql.DB, error) {
 	// The pragma is per connection, so it goes in the DSN to reach any
 	// connection database/sql opens later. Grant cleanup depends on cascades.
 	// Every transaction begins IMMEDIATE, taking the write lock up front, so
@@ -31,11 +40,11 @@ func Open(path string) (*DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if err := migrate(db, migrations); err != nil {
+	if err := migrate(db, steps); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
-	return &DB{sql: db}, nil
+	return db, nil
 }
 
 func (m *DB) Close() error { return m.sql.Close() }
@@ -99,8 +108,8 @@ func (m *DB) Site(ctx context.Context, id domain.SiteID) (domain.Site, error) {
 	var s domain.Site
 	var team sql.NullString
 	var cur sql.NullString
-	err := m.sql.QueryRowContext(ctx, `SELECT id, owner_id, team_id, visibility, current_version, name FROM sites WHERE id = ?`, id).
-		Scan(&s.ID, &s.Owner, &team, &s.Visibility, &cur, &s.Name)
+	err := m.sql.QueryRowContext(ctx, `SELECT id, owner_id, team_id, visibility, current_version, name, data FROM sites WHERE id = ?`, id).
+		Scan(&s.ID, &s.Owner, &team, &s.Visibility, &cur, &s.Name, &s.Data)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Site{}, domain.ErrNotFound
 	}
@@ -262,7 +271,7 @@ func (m *DB) DeleteTeam(ctx context.Context, id domain.TeamID) error {
 }
 
 func (m *DB) ListSites(ctx context.Context) ([]domain.Site, error) {
-	rows, err := m.sql.QueryContext(ctx, `SELECT id, owner_id, team_id, visibility, current_version, name FROM sites ORDER BY id`)
+	rows, err := m.sql.QueryContext(ctx, `SELECT id, owner_id, team_id, visibility, current_version, name, data FROM sites ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -271,7 +280,7 @@ func (m *DB) ListSites(ctx context.Context) ([]domain.Site, error) {
 	for rows.Next() {
 		var s domain.Site
 		var team, cur sql.NullString
-		if err := rows.Scan(&s.ID, &s.Owner, &team, &s.Visibility, &cur, &s.Name); err != nil {
+		if err := rows.Scan(&s.ID, &s.Owner, &team, &s.Visibility, &cur, &s.Name, &s.Data); err != nil {
 			return nil, err
 		}
 		if team.Valid {
@@ -292,7 +301,7 @@ func (m *DB) LiveSites(ctx context.Context, ids []domain.SiteID) ([]domain.Site,
 	if err != nil {
 		return nil, err
 	}
-	rows, err := m.sql.QueryContext(ctx, `SELECT id, name, owner_id, visibility, COALESCE(team_id, ''), COALESCE(current_version, '') FROM sites
+	rows, err := m.sql.QueryContext(ctx, `SELECT id, name, owner_id, visibility, COALESCE(team_id, ''), COALESCE(current_version, ''), data FROM sites
 WHERE current_version IS NOT NULL AND id IN (SELECT value FROM json_each(?)) ORDER BY name, id`, string(list))
 	if err != nil {
 		return nil, err
@@ -301,7 +310,7 @@ WHERE current_version IS NOT NULL AND id IN (SELECT value FROM json_each(?)) ORD
 	out := []domain.Site{}
 	for rows.Next() {
 		var site domain.Site
-		if err := rows.Scan(&site.ID, &site.Name, &site.Owner, &site.Visibility, &site.Team, &site.Current); err != nil {
+		if err := rows.Scan(&site.ID, &site.Name, &site.Owner, &site.Visibility, &site.Team, &site.Current, &site.Data); err != nil {
 			return nil, err
 		}
 		out = append(out, site)

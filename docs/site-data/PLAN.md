@@ -25,13 +25,13 @@ Every PR: `go test -p 2 -race -count=1 -timeout 300s ./...` passes, `go vet ./..
 
 ## D1 schema, both DB files (T1)
 
-- [ ] Depends: none
-- [ ] Files: `internal/meta/migrate.go`, `internal/meta/sqlite.go`, new `internal/meta/datadb.go`, `internal/domain` (site data flag), `internal/cli/cli.go` (open data DB in `serve`), `deploy/install-proxy-a.sh`, tests
-- [ ] Change: main migration 70 adds `sites.data` (off by default) and `domain.Site` reads it. `meta.OpenData(path)` opens `site-data.db` with its own connection, `_txlock=immediate`, foreign keys, and its own migration list (step 1: `data_docs` keyed (site_id, collection, id) with rev, seq, body, bytes, updated_at, deleted; `data_sites` per-site next seq, live bytes, live doc count; indexes (site_id, collection, id) and (site_id, seq)). `ah serve` takes `--data-sqlite` / `ARTIFACT_HOST_DATA_SQLITE`, default `site-data.db` beside the main DB path, and closes it on shutdown. Install script backs up `site-data.db*` with `artifact-host.db*`.
-- [ ] Result: a copy of the prod main DB opens, records 70, every site reads data off; a fresh `site-data.db` is created and migrated; a second start is a no-op
-- [ ] Unit: fresh and pre-70 fixture main DB; data DB fresh, reopen, unknown-step refusal; schema constraints (id and collection checks if done in SQL)
-- [ ] Live: run new binary against a copy of the proxy-a DB backup; `sqlite3 .dump` of user tables identical apart from the new column
-- [ ] Perf: n/a
+- [x] Depends: none
+- [x] Files: `internal/meta/migrate.go`, `internal/meta/sqlite.go`, new `internal/meta/datadb.go`, `internal/domain` (site data flag), `internal/cli/cli.go` (open data DB in `serve`), `deploy/install-proxy-a.sh`, tests
+- [x] Change: main migration 70 adds `sites.data` (off by default) and `domain.Site` reads it. `meta.OpenData(path)` opens `site-data.db` with its own connection, `_txlock=immediate`, foreign keys, and its own migration list (step 1: `data_docs` keyed (site_id, collection, id) with rev, seq, body, bytes, updated_at, deleted; `data_sites` per-site next seq, live bytes, live doc count; indexes (site_id, collection, id) and (site_id, seq)). `ah serve` takes `--data-sqlite` / `ARTIFACT_HOST_DATA_SQLITE`, default `site-data.db` beside the main DB path, and closes it on shutdown. Install script backs up `site-data.db*` with `artifact-host.db*`.
+- [ ] Result: a copy of the prod main DB opens, records 70, every site reads data off; a fresh `site-data.db` is created and migrated; a second start is a no-op (shown on a step-60 fixture with an old-binary control; prod copy pending, see Live)
+- [x] Unit: fresh and pre-70 fixture main DB; data DB fresh, reopen, unknown-step refusal; schema constraints (id and collection checks if done in SQL)
+- [ ] Live: run new binary against a copy of the proxy-a DB backup; `sqlite3 .dump` of user tables identical apart from the new column (pending: copying the backup was denied by permission; ran on a seeded step-60 fixture instead, all 15 user tables identical apart from `sites.data`)
+- [x] Perf: n/a
 
 ## D2 data layer + quota (T2)
 

@@ -29,6 +29,9 @@ type Site struct {
 	Team       TeamID
 	Visibility Visibility
 	Current    VersionID
+	// Data is the owner's switch for shared site data. Whether a request may
+	// use it is still decided by Access and EffectivePublic.
+	Data bool
 }
 
 type User struct {

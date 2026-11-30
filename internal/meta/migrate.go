@@ -26,6 +26,7 @@ var migrations = []migration{
 	{50, "thumbnail jobs", addThumbJobs},
 	{51, "thumbnail attempts", addThumbAttempts},
 	{60, "search walk index", addSearchIndex},
+	{70, "site data flag", addSiteData},
 }
 
 // migrate applies the steps the DB lacks. It refuses a DB that records a
@@ -189,6 +190,13 @@ CREATE TABLE version_files (
   PRIMARY KEY (version_id, path)
 );
 `)
+	return err
+}
+
+// addSiteData adds the owner's per-site data switch (site-data §C). Every
+// existing site starts off.
+func addSiteData(tx *sql.Tx) error {
+	_, err := tx.Exec(`ALTER TABLE sites ADD COLUMN data INTEGER NOT NULL DEFAULT 0 CHECK (data IN (0, 1))`)
 	return err
 }
 

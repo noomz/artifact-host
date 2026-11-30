@@ -119,14 +119,15 @@ func TestContentConfForwardsHeadersTheAppReads(t *testing.T) {
 	}
 }
 
-// V16: the DB is copied after the old container stops and before the new one,
-// which migrates it, starts.
+// V16: both DB files are copied after the old container stops and before the
+// new one, which migrates them, starts.
 func TestInstallBacksUpDBBeforeNewContainerStarts(t *testing.T) {
 	install := read(t, "install-proxy-a.sh")
 	steps := []string{
 		`"${compose[@]}" build`,
 		`"${compose[@]}" stop`,
 		`-name 'artifact-host.db*' -exec cp -a`,
+		`-name 'site-data.db*' -exec cp -a`,
 		`"${compose[@]}" up -d`,
 	}
 	last := -1

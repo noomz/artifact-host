@@ -70,6 +70,7 @@ func cmdServe(args []string) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	listen := fs.String("listen", env("ARTIFACT_HOST_LISTEN", ":8080"), "listen address")
 	sqlite := fs.String("sqlite", env("ARTIFACT_HOST_SQLITE", "artifact-host.db"), "sqlite path")
+	dataSQLite := fs.String("data-sqlite", os.Getenv("ARTIFACT_HOST_DATA_SQLITE"), "site data sqlite path (default site-data.db beside --sqlite)")
 	base := fs.String("base-url", env("ARTIFACT_HOST_BASE_URL", "http://localhost:8080"), "public base URL")
 	contentDomain := fs.String("content-domain", os.Getenv("ARTIFACT_HOST_CONTENT_DOMAIN"), "parent domain of per-site content hosts (empty disables them)")
 	bucket := fs.String("s3-bucket", os.Getenv("ARTIFACT_HOST_S3_BUCKET"), "S3 bucket")
@@ -115,6 +116,15 @@ func cmdServe(args []string) int {
 		return 1
 	}
 	defer db.Close()
+	if *dataSQLite == "" {
+		*dataSQLite = filepath.Join(filepath.Dir(*sqlite), "site-data.db")
+	}
+	data, err := meta.OpenData(*dataSQLite)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer data.Close()
 	s3, err := blob.NewS3(context.Background(), blob.S3Opts{
 		Bucket:    *bucket,
 		Prefix:    *prefix,

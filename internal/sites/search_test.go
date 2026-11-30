@@ -24,7 +24,7 @@ func TestSearchUntouchedLegacyArtifact(t *testing.T) {
 CREATE TABLE sites (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES users(id), team_id TEXT, visibility TEXT NOT NULL, current_version TEXT, name TEXT NOT NULL DEFAULT '');
 CREATE TABLE versions (id TEXT PRIMARY KEY, site_id TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE);
 INSERT INTO users VALUES ('u', 'Ada', x'01');
-INSERT INTO sites VALUES ('s', 'u', NULL, 'owner', 'v1', 'Old Home');
+INSERT INTO sites (id, owner_id, team_id, visibility, current_version, name) VALUES ('s', 'u', NULL, 'owner', 'v1', 'Old Home');
 INSERT INTO versions VALUES ('v1', 's');`)
 	raw.Close()
 	if err != nil {

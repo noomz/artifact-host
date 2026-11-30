@@ -14,7 +14,7 @@ import (
 func TestLegacyVersionsGetSeqInRowidOrder(t *testing.T) {
 	path := legacyDB(t)
 	execRaw(t, path, `ALTER TABLE sites ADD COLUMN name TEXT NOT NULL DEFAULT '';
- INSERT INTO sites VALUES ('s2','u',NULL,'owner','b','');
+ INSERT INTO sites (id, owner_id, team_id, visibility, current_version, name) VALUES ('s2','u',NULL,'owner','b','');
  CREATE TABLE versions (id TEXT PRIMARY KEY, site_id TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE);
  INSERT INTO versions VALUES ('z','s'), ('b','s2'), ('v','s'), ('a','s');`)
 	db, err := Open(path)
