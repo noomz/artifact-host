@@ -178,4 +178,49 @@ func BenchmarkSearchSeed(b *testing.B) {
 			return nil
 		})
 	})
+	// One page of search, each a filter the budget must hold for. "deep"
+	// starts 100 pages in, so the walk and sort cannot stop early.
+	deep := "/v1/search"
+	for range 100 {
+		r := httptest.NewRequest(http.MethodGet, deep, nil)
+		r.Header.Set("Authorization", ada["Authorization"])
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		var page searchPage
+		if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || page.NextCursor == "" {
+			b.Fatalf("paging to deep: %d %v", w.Code, err)
+		}
+		deep = "/v1/search?cursor=" + page.NextCursor
+	}
+	bob := map[string]string{"Authorization": "Bearer bob-token"}
+	for _, c := range []struct {
+		name, path string
+		as         map[string]string
+		min        int
+	}{
+		{"search-first", "/v1/search", ada, 200},
+		{"search-deep", deep, ada, 200},
+		{"search-file-q", "/v1/search?q=PAGE-3", ada, 200},
+		{"search-tag", "/v1/search?tag=fig", ada, 200},
+		{"search-kind-file", "/v1/search?kind=file", ada, 200},
+		{"search-in", "/v1/search?in=p001-f00", ada, 1},
+		{"search-bob", "/v1/search", bob, 200},
+		{"search-no-match", "/v1/search?q=zzz", ada, 0},
+		{"search-no-match-file", "/v1/search?kind=file&q=zzz", ada, 0},
+		{"search-kind-project", "/v1/search?kind=project", ada, 90},
+		{"search-tag-sparse", "/v1/search?tag=hot&kind=artifact", ada, 200},
+	} {
+		b.Run(c.name, func(b *testing.B) {
+			timeGets(b, h, c.path, c.as, func(w *httptest.ResponseRecorder) error {
+				var page searchPage
+				if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil {
+					return fmt.Errorf("%d %s: %w", w.Code, w.Body, err)
+				}
+				if len(page.Items) < c.min {
+					return fmt.Errorf("%d items", len(page.Items))
+				}
+				return nil
+			})
+		})
+	}
 }

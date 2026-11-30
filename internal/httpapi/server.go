@@ -79,6 +79,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/sites/{id}/file-tags/{tag}", s.deleteFileTag)
 	mux.HandleFunc("PUT /v1/nodes/{id}/tags/{tag}", s.putNodeTag)
 	mux.HandleFunc("DELETE /v1/nodes/{id}/tags/{tag}", s.deleteNodeTag)
+	mux.HandleFunc("GET /v1/search", s.search)
 	mux.HandleFunc("GET /v1/quota", s.getQuota)
 	mux.HandleFunc("PUT /v1/quotas/{kind}/{id}", s.putQuota)
 	mux.HandleFunc("GET /s/{id}", s.serve)

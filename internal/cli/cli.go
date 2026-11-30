@@ -23,7 +23,7 @@ import (
 
 func Main(args []string) int {
 	if len(args) < 1 {
-		fmt.Fprintln(os.Stderr, "usage: ah serve|publish|list|rename|project|folder|move|tag|password|link|access|quota|user|team|admin")
+		fmt.Fprintln(os.Stderr, "usage: ah serve|publish|list|search|rename|project|folder|move|tag|password|link|access|quota|user|team|admin")
 		return 2
 	}
 	switch args[0] {
@@ -33,6 +33,8 @@ func Main(args []string) int {
 		return cmdPublish(args[1:])
 	case "list":
 		return cmdList(args[1:])
+	case "search":
+		return cmdSearch(args[1:])
 	case "rename":
 		return cmdRename(args[1:])
 	case "project":

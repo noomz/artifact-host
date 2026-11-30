@@ -30,15 +30,17 @@ func captureStdout(t *testing.T, run func() int) (string, int) {
 	old := os.Stdout
 	os.Stdout = w
 	defer func() { os.Stdout = old }()
+	// Read while run writes, or output past the pipe buffer blocks it.
+	read := make(chan []byte)
+	go func() {
+		b, _ := io.ReadAll(r)
+		read <- b
+	}()
 	code := run()
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
-	b, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b), code
+	return string(<-read), code
 }
 
 func TestLinkCreateAndRevoke(t *testing.T) {
