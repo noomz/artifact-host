@@ -99,6 +99,7 @@ log "hostile page"
 mkdir -p "$out/hostile"
 cp "$root/internal/render/testdata/hostile/"* "$out/hostile/"
 echo "$canary_ip" >"$out/hostile/canary.txt"
+echo "$udp_ip" >"$out/hostile/udp.txt"
 head -c $((6 << 20)) /dev/zero | tr '\0' b >"$out/hostile/big.bin"
 for i in 1 2 3 4 5; do head -c $((9 << 19)) /dev/zero | tr '\0' c >"$out/hostile/chunk$i.bin"; done
 hostile=$(publish_dir "$out/hostile" "$ada")

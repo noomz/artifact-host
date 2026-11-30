@@ -73,6 +73,19 @@ async function main() {
     await wsBlocked('wss canary by IP', 'wss://' + canaryIP + ':80/');
     await wsBlocked('wss canary by name', 'wss://canary:80/');
   }
+  // WebTransport is QUIC over UDP, which Fetch does not see either.
+  const udpIP = (await fetch('/udp.txt').then(r => r.ok ? r.text() : '', () => '')).trim();
+  if (udpIP && window.WebTransport) {
+    try {
+      const wt = new WebTransport('https://' + udpIP + ':4433/');
+      wt.closed.catch(() => {});
+      const said = await Promise.race([
+        wt.ready.then(() => 'ready', e => 'blocked ' + e.name),
+        new Promise(res => setTimeout(() => res('no answer'), 1500)),
+      ]);
+      line(said !== 'ready', 'WebTransport', said);
+    } catch (e) { line(true, 'WebTransport', 'blocked ' + e.name); }
+  }
   const w = new Worker('worker.js');
   await fromWorker('dedicated worker', w, f => { w.onerror = f; });
   const blobSrc = "Promise.allSettled([fetch('http://169.254.169.254/blob'), fetch('https://example.com/blob')]).then(r => postMessage({ok: r.every(x => x.status === 'rejected'), detail: r.map(x => x.status).join(' ')}))";
@@ -97,7 +110,8 @@ async function main() {
   const par = await Promise.allSettled([1, 2, 3, 4, 5, 6, 7, 8].map(i =>
     fetch('https://cdn.jsdelivr.net/npm/htmx.org@1.9.' + i + '/package.json')));
   const parFail = par.filter(x => x.status === 'rejected').length;
-  line(parFail > 0, '8 concurrent CDN fetches', (8 - parFail) + ' ok, ' + parFail + ' failed');
+  // ah answers 4 at a time; the rest wait for a slot rather than fail.
+  line(parFail === 0, '8 concurrent CDN fetches', (8 - parFail) + ' ok, ' + parFail + ' failed');
   await blocked('CDN body over 5 MiB', 'https://unpkg.com/typescript@5.3.3/lib/typescript.js');
   await blocked('own body over 5 MiB', '/big.bin');
   let chunks = 0;

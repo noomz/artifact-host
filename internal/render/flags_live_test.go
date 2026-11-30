@@ -38,11 +38,35 @@ func TestFlagsAloneLive(t *testing.T) {
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	c, err := dialCDP(ctx, ws, r.devtools, func(message) {})
+	// Phase two serves one secure-context page through Fetch; every other
+	// request misses Fetch's pattern and meets only the flags.
+	paused := make(chan message, 8)
+	c, err := dialCDP(ctx, ws, r.devtools, func(m message) {
+		if m.Method == "Fetch.requestPaused" {
+			select {
+			case paused <- m:
+			default:
+			}
+		}
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer c.close()
+	go func() {
+		for m := range paused {
+			var p struct {
+				ID string `json:"requestId"`
+			}
+			_ = json.Unmarshal(m.Params, &p)
+			body := strings.NewReplacer("UDPHOST", udp, "TAG", tag).Replace(securePage)
+			_ = c.call(ctx, m.SessionID, "Fetch.fulfillRequest", map[string]any{
+				"requestId": p.ID, "responseCode": 200,
+				"responseHeaders": []map[string]string{{"name": "Content-Type", "value": "text/html"}},
+				"body":            base64.StdEncoding.EncodeToString([]byte(body)),
+			}, nil)
+		}
+	}()
 	call := func(session, method string, params, out any) {
 		t.Helper()
 		if err := c.call(ctx, session, method, params, out); err != nil {
@@ -91,7 +115,46 @@ func TestFlagsAloneLive(t *testing.T) {
 		call(at.Session, "Page.navigate", map[string]any{"url": u}, &nav)
 		t.Logf("top-level navigation %s: %q", u, nav.ErrorText)
 	}
+	// WebTransport is offered only to a secure context, which data: is not.
+	call(at.Session, "Fetch.enable", map[string]any{"patterns": []map[string]any{{"urlPattern": "https://probe.render.invalid/*", "requestStage": "Request"}}}, nil)
+	call(at.Session, "Page.navigate", map[string]any{"url": "https://probe.render.invalid/"}, nil)
+	for eval("document.title") != "done" {
+		if ctx.Err() != nil {
+			t.Fatal("secure probe page never finished:", eval("document.getElementById('out').textContent"))
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	for _, l := range strings.Split(strings.TrimSpace(eval("document.getElementById('out').textContent")), "\n") {
+		t.Log(l)
+	}
 }
+
+const securePage = `<!doctype html>
+<title>running</title>
+<pre id="out"></pre>
+<script>
+const out = document.getElementById('out');
+const line = s => { out.textContent += s + '\n'; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  line('secure context: ' + isSecureContext);
+  if (!window.WebTransport) {
+    line('WebTransport: missing');
+  } else {
+    try {
+      const wt = new WebTransport('https://UDPHOST:4433/TAG');
+      wt.closed.catch(() => {});
+      line('WebTransport: ' + await Promise.race([
+        wt.ready.then(() => 'READY', e => 'failed ' + e.message),
+        sleep(4000).then(() => 'no answer (the UDP canary says whether it landed)'),
+      ]));
+    } catch (e) { line('WebTransport: threw ' + e.name); }
+  }
+  await sleep(500);
+  document.title = 'done';
+})();
+</script>
+`
 
 const probePage = `<!doctype html>
 <title>running</title>
