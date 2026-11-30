@@ -82,6 +82,11 @@ func (s *Server) dataViewer(r *http.Request) (domain.SiteID, string, error) {
 	if n := chain[0]; n.Kind != domain.KindArtifact || n.State != domain.StateLive || site.Current == "" || !site.Data || domain.EffectivePublic(chain) {
 		return "", "", domain.ErrNotFound
 	}
+	// The same grant gate as the page (serveContent), so data access can
+	// never be wider than page access.
+	if err := s.requireActiveGrant(r, site); err != nil {
+		return "", "", err
+	}
 	session, err := s.grantSessionHash(r, site.ID)
 	if err != nil {
 		return "", "", err
