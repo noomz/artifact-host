@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"path"
 	"strings"
 	"time"
 
@@ -499,6 +500,9 @@ func readTarFiles(w http.ResponseWriter, r *http.Request) ([]domain.File, error)
 		if hdr.Size > maxBody {
 			return nil, errBodyTooLarge
 		}
+		if macOSMetadata(hdr.Name) {
+			continue
+		}
 		body, err := io.ReadAll(tr)
 		if err != nil {
 			return nil, tarReadErr(err)
@@ -506,6 +510,14 @@ func readTarFiles(w http.ResponseWriter, r *http.Request) ([]domain.File, error)
 		files = append(files, domain.File{Path: hdr.Name, Body: body})
 	}
 	return files, nil
+}
+
+// macOSMetadata reports whether a tar entry is one macOS adds beside the
+// user's files: an AppleDouble "._name" copy of a file's extended attributes,
+// or a Finder .DS_Store.
+func macOSMetadata(name string) bool {
+	base := path.Base(strings.ReplaceAll(name, "\\", "/"))
+	return strings.HasPrefix(base, "._") || base == ".DS_Store"
 }
 
 func tarReadErr(err error) error {
