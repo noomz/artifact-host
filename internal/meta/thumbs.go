@@ -97,8 +97,8 @@ func (m *DB) ClaimThumb(ctx context.Context, now time.Time) (ThumbJob, bool, err
 	return j, true, tx.Commit()
 }
 
-// ResetRendering puts every rendering job back to pending. Only one process
-// renders (V16), so at its start no job is really rendering.
+// ResetRendering puts every rendering job back to pending. The caller is the
+// one worker (V16), between jobs, so no job is really rendering.
 func (m *DB) ResetRendering(ctx context.Context, now time.Time) error {
 	_, err := m.sql.ExecContext(ctx, `UPDATE thumb_jobs SET state = ?, state_at = ? WHERE state = ?`,
 		domain.ThumbPending, now.Unix(), domain.ThumbRendering)

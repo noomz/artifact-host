@@ -90,12 +90,8 @@ func (h *Host) cancelRender(site domain.SiteID, vers ...domain.VersionID) {
 	}
 }
 
-// RunThumbs draws thumbnails, one job at a time, until ctx ends. Only one
-// process runs it (V16), so jobs it finds rendering at start are requeued.
+// RunThumbs draws thumbnails, one job at a time, until ctx ends.
 func (h *Host) RunThumbs(ctx context.Context) {
-	if err := h.Meta.ResetRendering(ctx, h.now()); err != nil {
-		log.Printf("thumbnails: %v", err)
-	}
 	for ctx.Err() == nil {
 		wait := thumbPoll
 		worked, err := h.thumbOnce(ctx)
@@ -116,8 +112,14 @@ func (h *Host) RunThumbs(ctx context.Context) {
 }
 
 // thumbOnce queues a job for each current version that has none, then draws
-// the oldest pending one. False means there was none.
+// the oldest pending one. False means there was none. Only this loop renders
+// (V16) and it draws one job at a time, so between jobs none is really
+// rendering: one left there by a crash or an error after its claim is
+// requeued first.
 func (h *Host) thumbOnce(ctx context.Context) (bool, error) {
+	if err := h.Meta.ResetRendering(ctx, h.now()); err != nil {
+		return false, err
+	}
 	if _, err := h.Meta.EnqueueThumbs(ctx, h.now()); err != nil {
 		return false, err
 	}

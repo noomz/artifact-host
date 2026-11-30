@@ -367,3 +367,27 @@ func TestStalledThumbnailPutReleasesTheSiteLock(t *testing.T) {
 		t.Fatalf("job %s after a stalled put, want pending", s)
 	}
 }
+
+// A job a failed loop left in rendering, after its claim, is drawn by the
+// next loop rather than stuck until restart.
+func TestJobLeftRenderingIsDrawnByTheNextLoop(t *testing.T) {
+	h, ada := setup(t)
+	ctx := context.Background()
+	h.Renderer = &fakeRenderer{}
+	out, err := h.Publish(ctx, ada, PublishIn{Visibility: domain.VisPublic, Files: page("x")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Meta.EnqueueThumbs(ctx, h.now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := h.Meta.ClaimThumb(ctx, h.now()); err != nil || !ok {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	if worked, err := h.thumbOnce(ctx); err != nil || !worked {
+		t.Fatalf("next loop: %v %v", worked, err)
+	}
+	if s := jobState(t, h, out.Version); s != domain.ThumbDone {
+		t.Fatalf("job %s, want done", s)
+	}
+}
