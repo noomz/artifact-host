@@ -26,6 +26,8 @@ type Host struct {
 	Retention Retention
 	// DefaultQuota is the limit of an owner with none of its own; nil is none.
 	DefaultQuota *int64
+	// Renderer draws thumbnails; nil turns them off.
+	Renderer Renderer
 
 	locks  siteLocks
 	thumbs thumbWorker
@@ -227,6 +229,11 @@ func (h *Host) OpenCurrent(ctx context.Context, s domain.Site, filePath string) 
 	if s.Current == "" {
 		return nil, "", domain.ErrNotFound
 	}
+	return h.openVersion(ctx, s.ID, s.Current, filePath)
+}
+
+// openVersion reads a file from one version of a site. It checks no ACL.
+func (h *Host) openVersion(ctx context.Context, site domain.SiteID, ver domain.VersionID, filePath string) (io.ReadCloser, string, error) {
 	filePath, err := CleanPath(filePath)
 	if err != nil {
 		return nil, "", err
@@ -234,7 +241,7 @@ func (h *Host) OpenCurrent(ctx context.Context, s domain.Site, filePath string) 
 	if filePath == "" || strings.HasSuffix(filePath, "/") {
 		filePath = "index.html"
 	}
-	r, ctype, err := h.Blob.Get(ctx, objectKey(s.ID, s.Current, filePath))
+	r, ctype, err := h.Blob.Get(ctx, objectKey(site, ver, filePath))
 	if err != nil {
 		if err == blob.ErrNotFound {
 			return nil, "", domain.ErrNotFound
@@ -254,6 +261,7 @@ func (h *Host) DeleteSite(ctx context.Context, id domain.SiteID) error {
 	unlock := h.locks.lock(id)
 	defer unlock()
 	h.locks.stopUploads(id)
+	h.cancelRender(id)
 	if _, err := h.Meta.Site(ctx, id); err != nil {
 		return err
 	}

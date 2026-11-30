@@ -57,6 +57,7 @@ func (h *Host) publishVersion(ctx context.Context, site domain.SiteID, files []d
 		h.abandon(context.WithoutCancel(ctx), site, ver)
 		return "", err
 	}
+	h.wakeThumbs()
 	if h.Retention.Prune {
 		if err := h.prune(context.WithoutCancel(ctx), site); err != nil {
 			log.Printf("prune %s after publish: %v", site, err)
@@ -131,6 +132,7 @@ func (h *Host) prune(ctx context.Context, site domain.SiteID) error {
 	if err != nil {
 		return err
 	}
+	h.cancelRender(site, ids...)
 	for _, id := range ids {
 		if err := h.drop(ctx, site, id, domain.VersionPruning); err != nil {
 			return err
