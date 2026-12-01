@@ -82,7 +82,7 @@ func TestAdminSetsQuota(t *testing.T) {
 		b, _ := io.ReadAll(res.Body)
 		return string(b)
 	}
-	if d := dash(); !strings.Contains(d, `action="/admin/quotas/user/ada"`) || !strings.Contains(d, "<td>2 B</td>") {
+	if d := dash(); !strings.Contains(d, `action="/admin/quotas/user/ada"`) || !strings.Contains(d, `<span class="q-usage">2 B</span>`) {
 		t.Fatalf("dashboard lacks ada's usage or quota form:\n%s", d)
 	}
 	post := func(limit string) *http.Response {
@@ -98,7 +98,7 @@ func TestAdminSetsQuota(t *testing.T) {
 	if err != nil || qs[0].Limit == nil || *qs[0].Limit != 1<<20 {
 		t.Fatalf("after the form: %+v %v", qs, err)
 	}
-	if d := dash(); !strings.Contains(d, "<td>1.0 MiB</td>") {
+	if d := dash(); !strings.Contains(d, `<span class="q-limit">1.0 MiB</span>`) {
 		t.Fatalf("dashboard does not show the limit:\n%s", d)
 	}
 	if res := post("lots"); !strings.HasSuffix(res.Request.URL.String(), "/admin?err=quota_size") {

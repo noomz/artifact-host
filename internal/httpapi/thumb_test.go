@@ -308,7 +308,7 @@ func TestAdminSiteListShowsPathAndTags(t *testing.T) {
 	c := jarClient(t)
 	adminLogin(t, c, ts.URL, admin)
 	_, _, page := getThumb(t, c, ts.URL+"/admin", "")
-	for _, want := range []string{"<td>Work / &lt;b&gt;x&lt;/b&gt;</td>", `<span class="tag">quarterly</span>`} {
+	for _, want := range []string{`<td class="dim">Work / &lt;b&gt;x&lt;/b&gt;</td>`, `<span class="tag">quarterly</span>`} {
 		if !strings.Contains(string(page), want) {
 			t.Errorf("/admin lacks %q", want)
 		}

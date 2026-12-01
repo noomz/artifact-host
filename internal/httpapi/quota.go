@@ -134,6 +134,8 @@ type quotaView struct {
 	Usage, Limit   string
 	Over           bool
 	Enforced       bool
+	// Pct is usage as a percent of the limit, capped at 100; 0 without both.
+	Pct int
 }
 
 func (s *Server) quotaViews(r *http.Request) ([]quotaView, error) {
@@ -152,6 +154,9 @@ func (s *Server) quotaViews(r *http.Request) ([]quotaView, error) {
 			v.Limit = formatBytes(*q.Limit)
 		}
 		v.Over = q.Usage != nil && q.Limit != nil && *q.Usage > *q.Limit
+		if q.Usage != nil && q.Limit != nil && *q.Limit > 0 {
+			v.Pct = int(min(100, *q.Usage*100 / *q.Limit))
+		}
 		out = append(out, v)
 	}
 	return out, nil

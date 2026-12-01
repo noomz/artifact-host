@@ -1,165 +1,383 @@
 <!doctype html>
+<html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>artifact-host admin</title>
 <style>
-  :root { color-scheme: dark; }
-  body { font: 14px/1.45 ui-sans-serif, system-ui, sans-serif; background: #111; color: #eee; margin: 0; }
-  header { display: flex; justify-content: space-between; align-items: center; padding: 0.85rem 1.25rem; border-bottom: 1px solid #2a2a2a; }
-  header h1 { font-size: 1rem; margin: 0; font-weight: 600; }
-  header form { margin: 0; }
-  main { max-width: 72rem; margin: 0 auto; padding: 1.25rem; }
-  section { margin: 0 0 2rem; }
-  h2 { font-size: 0.95rem; margin: 0 0 0.75rem; color: #bbb; font-weight: 600; }
-  table { width: 100%; border-collapse: collapse; }
-  th, td { text-align: left; padding: 0.4rem 0.5rem; border-bottom: 1px solid #2a2a2a; vertical-align: top; }
-  th { color: #888; font-weight: 500; font-size: 0.8rem; }
-  code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; }
-  a { color: #93c5fd; }
-  form.inline { display: inline; }
-  input, select, button { font: inherit; }
-  input[type=text] { padding: 0.35rem 0.5rem; border: 1px solid #333; border-radius: 5px; background: #1a1a1a; color: #eee; }
-  button { padding: 0.3rem 0.65rem; border: 0; border-radius: 5px; background: #2a2a2a; color: #eee; cursor: pointer; }
-  button.primary { background: #3b82f6; color: #fff; }
-  button.danger { background: transparent; color: #f87171; }
-  .row { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; margin: 0.75rem 0; }
-  .flash { background: #172554; border: 1px solid #1d4ed8; padding: 0.75rem 1rem; border-radius: 8px; margin: 0 0 1.25rem; }
-  .flash input { width: min(100%, 40rem); }
-  .err { color: #f87171; margin: 0 0 1rem; }
-  .muted { color: #888; }
-  .tag { display: inline-block; padding: 0 0.4rem; border-radius: 4px; background: #1f2937; color: #cbd5e1; font-size: 0.8rem; }
+  :root {
+    color-scheme: dark;
+    --bg: #0e0f11; --panel: #16181b; --panel-2: #1c1f23; --line: #262a2f; --line-2: #31363c;
+    --text: #e8eaed; --dim: #9aa1a9; --faint: #6b727a;
+    --accent: #7aa2ff; --green: #4ade80; --amber: #fbbf24; --red: #f87171; --blue: #60a5fa;
+    --radius: 10px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  button, input, select { font: inherit; color: inherit; }
+  .mono { font-family: var(--mono); font-size: 12px; }
+  .dim { color: var(--dim); } .faint { color: var(--faint); }
+
+  /* shell */
+  .shell { display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
+  nav.side { border-right: 1px solid var(--line); padding: 18px 12px; position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 2px; }
+  .brand { font-weight: 650; letter-spacing: -0.01em; padding: 4px 10px 18px; display: flex; align-items: center; gap: 8px; }
+  .brand i { width: 18px; height: 18px; border-radius: 5px; background: linear-gradient(135deg, var(--accent), #a78bfa); display: inline-block; }
+  .side a { display: flex; justify-content: space-between; align-items: center; padding: 7px 10px; border-radius: 7px; color: var(--dim); }
+  .side a:hover { background: var(--panel); text-decoration: none; color: var(--text); }
+  .side a.on { background: var(--panel-2); color: var(--text); }
+  .side a .n { font-size: 12px; color: var(--faint); }
+  .side .grow { flex: 1; }
+  .side .who { padding: 10px; border-top: 1px solid var(--line); font-size: 12px; color: var(--faint); display: flex; justify-content: space-between; align-items: center; }
+  main { padding: 26px 32px 60px; max-width: 1240px; }
+  .page { display: none; } .page.on { display: block; }
+  h1 { font-size: 20px; margin: 0; font-weight: 650; letter-spacing: -0.01em; }
+  .head { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 18px; gap: 16px; }
+  .sub { color: var(--dim); font-size: 13px; margin-top: 2px; }
+
+  /* stats */
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 22px; }
+  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; }
+  .stat b { display: block; font-size: 20px; font-weight: 650; }
+  .stat span { color: var(--dim); font-size: 12px; }
+
+  /* toolbar */
+  .toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
+  .search { flex: 1; min-width: 220px; position: relative; }
+  .search input { width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px 8px 32px; outline: none; }
+  .search input:focus { border-color: var(--accent); }
+  .search::before { content: "⌕"; position: absolute; left: 11px; top: 6px; color: var(--faint); font-size: 16px; }
+  .seg { display: inline-flex; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
+  .seg button { background: none; border: 0; padding: 5px 10px; border-radius: 6px; color: var(--dim); cursor: pointer; font-size: 13px; }
+  .seg button.on { background: var(--panel-2); color: var(--text); }
+  select.f { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
+  .btn { background: var(--panel-2); border: 1px solid var(--line-2); padding: 7px 12px; border-radius: 8px; cursor: pointer; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #0b1020; font-weight: 600; }
+  .btn.danger { background: transparent; border-color: #5b2626; color: var(--red); }
+  .btn.sm { padding: 4px 9px; font-size: 12px; }
+
+  /* pills */
+  .pill { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; padding: 1px 8px; border-radius: 99px; border: 1px solid var(--line-2); color: var(--dim); white-space: nowrap; }
+  .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .pill.public { color: var(--green); border-color: #1f4d33; }
+  .pill.team { color: var(--blue); border-color: #1e3a5f; }
+  .pill.owner { color: var(--dim); }
+  .pill.plain::before { display: none; }
+  .pill.warn { color: var(--amber); border-color: #5a4512; }
+  .tag { font-size: 11.5px; padding: 1px 7px; border-radius: 5px; background: #222730; color: #c3cad3; }
+
+  /* grid */
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); position: relative; cursor: pointer; transition: border-color .12s, transform .12s; }
+  .card:hover { border-color: var(--line-2); transform: translateY(-1px); }
+  .card.dup { border-color: #5a4512; }
+  .thumb { border-radius: var(--radius) var(--radius) 0 0; aspect-ratio: 16/10; background: #0b0c0e center/cover no-repeat; border-bottom: 1px solid var(--line); position: relative; }
+  .thumb .vis { position: absolute; top: 8px; left: 8px; background: rgba(14,15,17,.85); }
+  .thumb .none { position: absolute; inset: 0; display: grid; place-items: center; color: var(--faint); font-size: 12px; }
+  .card .body { padding: 10px 12px 12px; }
+  .card .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card .title .fallback { font-style: italic; color: var(--dim); font-weight: 500; }
+  .card .meta { color: var(--faint); font-size: 12px; display: flex; gap: 6px; align-items: center; margin-top: 2px; white-space: nowrap; overflow: hidden; }
+  .card .chips { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 8px; min-height: 20px; }
+
+  /* tables */
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  th { text-align: left; font-weight: 500; color: var(--faint); font-size: 12px; padding: 9px 12px; border-bottom: 1px solid var(--line); background: #141619; }
+  td { padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  tr:last-child td { border-bottom: 0; }
+  tr.click { cursor: pointer; } tr.click:hover td { background: #191c20; }
+  .mini { width: 64px; height: 40px; border-radius: 5px; background: #0b0c0e center/cover; border: 1px solid var(--line); }
+  .list { display: none; } .view-list .list { display: table; } .view-list .grid { display: none; }
+
+  /* drawer */
+  #drawerWrap { position: relative; z-index: 20; }
+  .scrim { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: none; }
+  .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(520px, 100vw); background: var(--panel); border-left: 1px solid var(--line); transform: translateX(100%); transition: transform .18s ease; overflow-y: auto; }
+  .open .scrim { display: block; } .open .drawer { transform: none; }
+  .drawer header { padding: 16px 20px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; position: sticky; top: 0; background: var(--panel); }
+  .drawer .x { background: none; border: 0; color: var(--dim); font-size: 20px; cursor: pointer; line-height: 1; }
+  .drawer .big { aspect-ratio: 16/10; margin: 16px 20px 0; border-radius: 8px; border: 1px solid var(--line); background: #0b0c0e center/cover; }
+  .sec { padding: 16px 20px; border-bottom: 1px solid var(--line); }
+  .sec h3 { margin: 0 0 10px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); font-weight: 600; }
+  dl { display: grid; grid-template-columns: 110px 1fr; gap: 7px 12px; margin: 0; }
+  dt { color: var(--dim); } dd { margin: 0; }
+  .kv-row { display: flex; justify-content: space-between; align-items: center; padding: 7px 0; border-bottom: 1px dashed var(--line); }
+  .kv-row:last-child { border-bottom: 0; }
+  .danger-zone { border: 1px solid #4a2020; border-radius: 8px; padding: 12px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .note { background: #2a210a; border: 1px solid #5a4512; color: #f6d68a; border-radius: 8px; padding: 9px 12px; font-size: 13px; }
+
+  /* people + quotas */
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; }
+  .box h2 { font-size: 14px; margin: 0 0 12px; display: flex; justify-content: space-between; align-items: center; }
+  .inline-form { display: flex; gap: 8px; margin-bottom: 12px; }
+  .inline-form input { flex: 1; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
+  .avatar { width: 26px; height: 26px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 12px; font-weight: 600; background: #283149; color: #c7d2fe; margin-right: 8px; }
+  .bar { height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; margin-top: 6px; }
+  .bar i { display: block; height: 100%; background: var(--accent); }
+  .bar.over i { background: var(--red); }
+  .thumb img, .mini img, .big img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+  .thumb img { border-radius: var(--radius) var(--radius) 0 0; }
+  .mini, .big { overflow: hidden; }
+  .mini .none { display: grid; place-items: center; height: 100%; color: var(--faint); font-size: 10px; }
+  .drawer .big { display: block; }
+  .fallback { font-style: italic; color: var(--dim); font-weight: 500; }
+  form.inl { display: inline; margin: 0; }
+  .err { background: #2a1212; border: 1px solid #5b2626; color: var(--red); border-radius: 8px; padding: 9px 12px; margin-bottom: 16px; }
+  .danger-zone form { display: flex; gap: 8px; align-items: center; }
+  .danger-zone input { width: 110px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; font-family: var(--mono); font-size: 12px; }
+  .members { margin: 6px 0 14px; }
+  .team-head { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; }
+  .q-limit-note { font-size: 12px; }
 </style>
-<header>
-  <h1>artifact-host</h1>
-  <form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Sign out</button></form>
-</header>
-<main>
-  {{if .Err}}<p class="err">{{.Err}}</p>{{end}}
+<body>
+<div class="shell" id="app">
+  <nav class="side">
+    <div class="brand"><i></i>artifact-host</div>
+    <a href="#sites" class="on" data-p="sites">Sites <span class="n">{{.Stats.Sites}}</span></a>
+    <a href="#people" data-p="people">Users &amp; teams <span class="n">{{len .Users}} · {{len .Teams}}</span></a>
+    <a href="#quotas" data-p="quotas">Storage &amp; quotas</a>
+    <div class="grow"></div>
+    <div class="who">admin session <form class="inl" method="post" action="/admin/logout"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn sm" type="submit">Sign out</button></form></div>
+  </nav>
 
-  <section>
-    <h2>Users</h2>
-    <form class="row" method="post" action="/admin/users"><input type="hidden" name="csrf" value="{{$.CSRF}}">
-      <input name="name" type="text" placeholder="name" required>
-      <button class="primary" type="submit">Create user</button>
-    </form>
-    <table>
-      <thead><tr><th>Name</th><th>ID</th><th></th></tr></thead>
-      <tbody>
-      {{range .Users}}
-        <tr>
-          <td>{{.Name}}</td>
-          <td class="mono">{{.ID}}</td>
-          <td>
-            <form class="inline" method="post" action="/admin/users/{{.ID}}/rotate"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Rotate token</button></form>
-            <form class="inline" method="post" action="/admin/users/{{.ID}}/delete" onsubmit="return confirm('Delete user {{.Name}}?')"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger" type="submit">Delete</button></form>
-          </td>
-        </tr>
-      {{else}}
-        <tr><td colspan="3" class="muted">No users</td></tr>
-      {{end}}
-      </tbody>
-    </table>
-  </section>
+  <main>
+    {{if .Err}}<div class="err">{{.Err}}</div>{{end}}
 
-  <section>
-    <h2>Teams</h2>
-    <form class="row" method="post" action="/admin/teams"><input type="hidden" name="csrf" value="{{$.CSRF}}">
-      <input name="name" type="text" placeholder="team name" required>
-      <button class="primary" type="submit">Create team</button>
-    </form>
-    {{range $t := .Teams}}
-      <div class="row">
-        <strong>{{$t.Team.Name}}</strong> <span class="mono muted">{{$t.Team.ID}}</span>
-        <form class="inline" method="post" action="/admin/teams/{{$t.Team.ID}}/delete" onsubmit="return confirm('Delete team {{$t.Team.Name}}?')"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger" type="submit">Delete team</button></form>
+    <section class="page on" id="p-sites">
+      <div class="head">
+        <div><h1>Sites</h1><div class="sub">Everything published to {{if .Base}}{{.Base}}{{else}}this host{{end}}</div></div>
       </div>
-      <form class="row" method="post" action="/admin/teams/{{$t.Team.ID}}/members"><input type="hidden" name="csrf" value="{{$.CSRF}}">
-        <select name="user_id" required>
-          <option value="">add member…</option>
-          {{range $.Users}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
-        </select>
-        <button type="submit">Add</button>
-      </form>
+      <div class="stats">
+        <div class="stat"><b>{{.Stats.Sites}}</b><span>sites · {{.Stats.Public}} public · {{.Stats.Team}} team · {{.Stats.Owner}} owner</span></div>
+        <div class="stat"><b>{{.Stats.Duplicates}}</b><span>possible duplicate{{if ne .Stats.Duplicates 1}}s{{end}}</span></div>
+        <div class="stat"><b>{{.Stats.ActiveLinks}}</b><span>active share link{{if ne .Stats.ActiveLinks 1}}s{{end}}</span></div>
+        <div class="stat"><b>{{.Stats.Stored}}</b><span>stored · {{.Stats.Data}} site data</span></div>
+      </div>
+      <div class="toolbar">
+        <div class="search"><input id="q" type="search" placeholder="Search name, page title, ID, tag, path" autocomplete="off"></div>
+        <select class="f" id="fv"><option value="">All visibility</option><option value="public">public</option><option value="team">team</option><option value="owner">owner</option></select>
+        <select class="f" id="fo"><option value="">All owners</option>{{range .Users}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select>
+        <select class="f" id="fs"><option value="new">Newest first</option><option value="name">Name</option><option value="size">Largest</option></select>
+        <div class="seg" id="viewseg"><button class="on" type="button" data-v="grid">Grid</button><button type="button" data-v="list">List</button></div>
+      </div>
+      <div id="sitesView">
+        <div class="grid" id="grid">
+        {{range .Sites}}
+          <div class="card site{{if .SameAs}} dup{{end}}" data-id="{{.ID}}" data-vis="{{.Visibility}}" data-owner="{{.Owner}}" data-text="{{.SearchText}}" data-name="{{.Display.Text}}" data-updated="{{.Updated.Unix}}" data-bytes="{{.Bytes}}">
+            <div class="thumb">{{if .Thumb}}<img src="/admin/thumbs/{{.ID}}" alt="" loading="lazy">{{else}}<span class="none">no preview</span>{{end}}<span class="pill {{.Visibility}} vis">{{.Visibility}}</span></div>
+            <div class="body">
+              <div class="title">{{template "name" .}}</div>
+              <div class="meta">{{.OwnerLabel}}{{if .Path}} · {{.Path}}{{end}} · {{.UpdatedText}} · {{.Size}}</div>
+              <div class="chips">{{template "chips" .}}</div>
+            </div>
+          </div>
+        {{end}}
+        </div>
+        <table class="list" id="list">
+          <thead><tr><th></th><th>Site</th><th>Visibility</th><th>Owner</th><th>Path</th><th>Access</th><th>Updated</th><th>Size</th></tr></thead>
+          <tbody>
+          {{range .Sites}}
+            <tr class="click site" data-id="{{.ID}}" data-vis="{{.Visibility}}" data-owner="{{.Owner}}" data-text="{{.SearchText}}" data-name="{{.Display.Text}}" data-updated="{{.Updated.Unix}}" data-bytes="{{.Bytes}}">
+              <td><div class="mini">{{if .Thumb}}<img src="/admin/thumbs/{{.ID}}" alt="" loading="lazy">{{else}}<span class="none">—</span>{{end}}</div></td>
+              <td><div>{{template "name" .}}</div><div style="margin-top:3px;display:flex;gap:5px;flex-wrap:wrap">{{template "chips" .}}</div></td>
+              <td><span class="pill {{.Visibility}}">{{.Visibility}}</span></td>
+              <td>{{.OwnerLabel}}</td>
+              <td class="dim">{{.Path}}</td>
+              <td class="dim">{{template "access" .}}</td>
+              <td class="dim">{{.UpdatedText}}</td>
+              <td class="dim">{{.Size}}</td>
+            </tr>
+          {{end}}
+          </tbody>
+        </table>
+        <div class="faint" id="nomatch" hidden>No sites match.</div>
+        {{if not .Sites}}<div class="faint">No sites yet.</div>{{end}}
+      </div>
+    </section>
+
+    <section class="page" id="p-people">
+      <div class="head"><div><h1>Users &amp; teams</h1><div class="sub">Tokens, team membership</div></div></div>
+      <div class="two">
+        <div class="box">
+          <h2>Users <span class="faint mono">{{len .Users}}</span></h2>
+          <form class="inline-form" method="post" action="/admin/users"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input name="name" placeholder="New user name" required><button class="btn primary" type="submit">Create</button></form>
+          <table><tbody>
+          {{range .Users}}
+            <tr><td><span class="avatar">{{initial .Name}}</span>{{.Name}}<div class="faint mono" style="margin-left:34px">{{.ID}}</div></td>
+              <td class="dim">{{.Sites}} site{{if ne .Sites 1}}s{{end}}</td>
+              <td style="text-align:right;white-space:nowrap">
+                <form class="inl" method="post" action="/admin/users/{{.ID}}/rotate"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn sm" type="submit">Rotate token</button></form>
+                <form class="inl" method="post" action="/admin/users/{{.ID}}/delete" onsubmit="return confirm('Delete user {{.Name}}?')"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn sm danger" type="submit">Delete</button></form>
+              </td></tr>
+          {{else}}
+            <tr><td class="faint">No users</td></tr>
+          {{end}}
+          </tbody></table>
+        </div>
+        <div class="box">
+          <h2>Teams <span class="faint mono">{{len .Teams}}</span></h2>
+          <form class="inline-form" method="post" action="/admin/teams"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input name="name" placeholder="New team name" required><button class="btn primary" type="submit">Create</button></form>
+          {{range $t := .Teams}}
+            <div class="team-head">
+              <div><b>{{$t.Team.Name}}</b> <span class="faint mono">{{$t.Team.ID}}</span></div>
+              <form class="inl" method="post" action="/admin/teams/{{$t.Team.ID}}/delete" onsubmit="return confirm('Delete team {{$t.Team.Name}}?')"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn sm danger" type="submit">Delete team</button></form>
+            </div>
+            <div class="members">
+              {{range $t.Members}}
+                <div class="kv-row"><span>{{.Name}} <span class="faint mono">{{.ID}}</span></span>
+                  <form class="inl" method="post" action="/admin/teams/{{$t.Team.ID}}/members/{{.ID}}/delete"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn sm danger" type="submit">Remove</button></form></div>
+              {{else}}
+                <div class="faint kv-row">No members</div>
+              {{end}}
+              <form class="inline-form" style="margin-top:8px" method="post" action="/admin/teams/{{$t.Team.ID}}/members"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+                <select class="f" name="user_id" required style="flex:1"><option value="">Add member…</option>{{range $.Users}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select>
+                <button class="btn sm" type="submit">Add</button>
+              </form>
+            </div>
+          {{else}}
+            <div class="faint" style="padding:18px 4px">No teams yet. A team owns projects and shares <span class="pill team plain">team</span> sites with its members.</div>
+          {{end}}
+        </div>
+      </div>
+    </section>
+
+    <section class="page" id="p-quotas">
+      <div class="head"><div><h1>Storage &amp; quotas</h1><div class="sub">Usage against each owner's limit</div></div></div>
       <table>
+        <thead><tr><th>Owner</th><th style="width:40%">Usage</th><th>Limit</th><th></th></tr></thead>
         <tbody>
-        {{range $t.Members}}
-          <tr>
-            <td>{{.Name}}</td>
-            <td class="mono">{{.ID}}</td>
-            <td>
-              <form class="inline" method="post" action="/admin/teams/{{$t.Team.ID}}/members/{{.ID}}/delete"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger" type="submit">Remove</button></form>
-            </td>
-          </tr>
+        {{range .Quotas}}
+          <tr><td><span class="avatar">{{initial .Name}}</span>{{.Name}} <span class="faint mono">{{.Kind}} {{.ID}}</span></td>
+            <td><span class="q-usage"{{if .Over}} style="color:var(--red)"{{end}}>{{.Usage}}</span>{{if ne .Limit "none"}} of {{.Limit}}{{end}}<div class="bar{{if .Over}} over{{end}}"><i style="width:{{.Pct}}%"></i></div></td>
+            <td><span class="q-limit">{{.Limit}}</span>{{if and (ne .Limit "none") (not .Enforced)}} <span class="faint q-limit-note">(not enforced until sizes are backfilled)</span>{{end}}</td>
+            <td style="text-align:right"><form class="inline-form" style="margin:0;justify-content:flex-end" method="post" action="/admin/quotas/{{.Kind}}/{{.ID}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input name="limit" style="max-width:160px" placeholder="1GiB, empty = default"><button class="btn sm" type="submit">Set</button></form></td></tr>
         {{else}}
-          <tr><td class="muted" colspan="3">No members</td></tr>
+          <tr><td colspan="4" class="faint">No users or teams</td></tr>
         {{end}}
         </tbody>
       </table>
+    </section>
+  </main>
+</div>
+
+{{range .Sites}}
+<template id="panel-{{.ID}}">
+  <header>
+    <div><div style="font-weight:650;font-size:16px">{{template "name" .}}</div>
+      <div class="faint" style="margin-top:4px;display:flex;gap:6px;align-items:center"><span class="pill {{.Visibility}}">{{.Visibility}}</span> {{.OwnerLabel}}{{if .Path}} · {{.Path}}{{end}}</div></div>
+    <button class="x" type="button" data-close>×</button>
+  </header>
+  {{if .Thumb}}<a class="big" href="{{$.Base}}/s/{{.ID}}/" target="_blank" rel="noopener"><img src="/admin/thumbs/{{.ID}}" alt=""></a>{{end}}
+  {{if .SameAs}}<div class="sec"><div class="note">Same files as {{range $i, $id := .SameAs}}{{if $i}}, {{end}}<a class="mono" href="#sites?site={{$id}}">{{short $id}}</a>{{end}}. Published as a separate site, so it has its own URL and visibility. Delete one if the copy is not on purpose.</div></div>{{end}}
+  <div class="sec"><h3>Overview</h3><dl>
+    <dt>URL</dt><dd><a class="mono" href="{{$.Base}}/s/{{.ID}}/" target="_blank" rel="noopener">/s/{{.Short}}…/ ↗</a></dd>
+    <dt>Site ID</dt><dd class="mono">{{.ID}} <button class="btn sm" type="button" data-copy="{{.ID}}">Copy</button></dd>
+    <dt>Owner</dt><dd>{{.OwnerLabel}} <span class="faint mono">{{.OwnerShort}}…</span></dd>
+    <dt>Team</dt><dd>{{if .Team}}{{or .TeamName .Team}}{{else}}<span class="faint">none</span>{{end}}</dd>
+    {{if .Name}}{{if .Title}}<dt>Page title</dt><dd>{{.Title}}</dd>{{end}}{{end}}
+    <dt>Tags</dt><dd>{{range .Tags}}<span class="tag">{{.}}</span> {{else}}<span class="faint">none</span>{{end}}</dd>
+    <dt>Current</dt><dd>{{with .CurrentVersion}}v{{.Seq}} · {{end}}{{.UpdatedText}} · {{.Size}}</dd>
+  </dl></div>
+  <div class="sec"><h3>Access</h3>
+    <div class="kv-row"><span>Password</span>{{if .HasPassword}}<form class="inl" method="post" action="/admin/sites/{{.ID}}/password/delete" onsubmit="return confirm('Clear password?')"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn sm danger" type="submit">Clear</button></form>{{else}}<span class="faint">not set</span>{{end}}</div>
+    {{$site := .ID}}
+    {{range .Links}}
+      <div class="kv-row"><span>Link {{.Label}} <span class="faint mono">{{.ID}}</span> · {{if .Expired}}expired{{else}}expires{{end}} {{.ExpiresAt.UTC.Format "2006-01-02 15:04 UTC"}}</span><form class="inl" method="post" action="/admin/sites/{{$site}}/links/{{.ID}}/delete" onsubmit="return confirm('Revoke link?')"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn sm danger" type="submit">Revoke</button></form></div>
     {{else}}
-      <p class="muted">No teams</p>
+      <div class="kv-row"><span>Share links</span><span class="faint">none</span></div>
     {{end}}
-  </section>
+  </div>
+  <div class="sec"><h3>Site data</h3>
+    <div class="kv-row"><span>{{if .Data}}on{{else}}off{{end}} · {{.DataSize}}</span>{{if gt .DataBytes 0}}<form class="inl" method="post" action="/admin/sites/{{.ID}}/data/clear" onsubmit="return confirm('Clear all data of this site?')"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn sm danger" type="submit">Clear data</button></form>{{end}}</div>
+  </div>
+  <div class="sec"><h3>Versions</h3>
+    {{$cur := .Current}}
+    {{range .Versions}}<div class="kv-row"><span class="dim">v{{.Seq}} · {{.Created.UTC.Format "Jan 2, 2006 15:04"}}</span><span class="dim">{{if eq .ID $cur}}current · {{end}}{{bytes .Bytes}}</span></div>{{else}}<div class="faint">No committed version</div>{{end}}
+  </div>
+  <div class="sec"><h3>Danger zone</h3>
+    <div class="danger-zone"><div><b>Delete site</b><div class="faint" style="font-size:12px">Removes every version and its files from S3. Type <span class="mono">{{.Short}}</span> to confirm.</div></div>
+      <form method="post" action="/admin/sites/{{.ID}}/delete"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input name="confirm" required pattern="{{.Short}}" placeholder="{{.Short}}" autocomplete="off" aria-label="Site ID prefix"><button class="btn danger" type="submit">Delete</button></form></div>
+  </div>
+</template>
+{{end}}
 
-  <section>
-    <h2>Quotas</h2>
-    <table>
-      <thead><tr><th>Owner</th><th>Usage</th><th>Limit</th><th>Set limit</th></tr></thead>
-      <tbody>
-      {{range .Quotas}}
-        <tr>
-          <td>{{.Name}} <span class="mono muted">{{.Kind}} {{.ID}}</span></td>
-          <td{{if .Over}} class="err"{{end}}>{{.Usage}}</td>
-          <td>{{.Limit}}{{if and (ne .Limit "none") (not .Enforced)}} <span class="muted">(not enforced until sizes are backfilled)</span>{{end}}</td>
-          <td>
-            <form class="inline" method="post" action="/admin/quotas/{{.Kind}}/{{.ID}}"><input type="hidden" name="csrf" value="{{$.CSRF}}">
-              <input name="limit" type="text" placeholder="1GiB, empty = default" size="18">
-              <button type="submit">Set</button>
-            </form>
-          </td>
-        </tr>
-      {{else}}
-        <tr><td colspan="4" class="muted">No users or teams</td></tr>
-      {{end}}
-      </tbody>
-    </table>
-  </section>
+<div id="drawerWrap">
+  <div class="scrim" id="scrim"></div>
+  <aside class="drawer" id="drawer"></aside>
+</div>
 
-  <section>
-    <h2>Sites</h2>
-    <table>
-      <thead><tr><th></th><th>Name</th><th>Path</th><th>Tags</th><th>ID</th><th>Visibility</th><th>Owner</th><th>Team</th><th>Access</th><th>Data</th><th></th></tr></thead>
-      <tbody>
-      {{range .Sites}}
-        <tr>
-          <td>{{if .Thumb}}<img src="/admin/thumbs/{{.ID}}" width="128" height="80" alt="" loading="lazy">{{end}}</td>
-          <td>{{.Name}}</td>
-          <td>{{.Path}}</td>
-          <td>{{range .Tags}}<span class="tag">{{.}}</span> {{end}}</td>
-          <td class="mono"><a href="{{$.Base}}/s/{{.ID}}/">{{.ID}}</a></td>
-          <td>{{.Visibility}}</td>
-          <td class="mono">{{.Owner}}</td>
-          <td class="mono">{{.Team}}</td>
-          <td>
-            {{$site := .ID}}
-            {{if .HasPassword}}
-              <div>Password <form class="inline" method="post" action="/admin/sites/{{$site}}/password/delete" onsubmit="return confirm('Clear password?')"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger" type="submit">Clear</button></form></div>
-            {{end}}
-            {{range .Links}}
-              <div>Link {{.Label}} <span class="mono">{{.ID}}</span> {{if .Expired}}expired{{else}}expires{{end}} {{.ExpiresAt.Format "2006-01-02 15:04 UTC"}} <form class="inline" method="post" action="/admin/sites/{{$site}}/links/{{.ID}}/delete" onsubmit="return confirm('Revoke link?')"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger" type="submit">Revoke</button></form></div>
-            {{end}}
-            {{if and (not .HasPassword) (not .Links)}}<span class="muted">None</span>{{end}}
-          </td>
-          <td>
-            {{if .Data}}on{{else}}<span class="muted">off</span>{{end}} · {{.DataSize}}
-            {{if gt .DataBytes 0}}<form class="inline" method="post" action="/admin/sites/{{.ID}}/data/clear" onsubmit="return confirm('Clear all data of this site?')"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger" type="submit">Clear data</button></form>{{end}}
-          </td>
-          <td>
-            <form class="inline" method="post" action="/admin/sites/{{.ID}}/delete" onsubmit="return confirm('Delete site?')"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger" type="submit">Delete</button></form>
-          </td>
-        </tr>
-      {{else}}
-        <tr><td colspan="11" class="muted">No sites</td></tr>
-      {{end}}
-      </tbody>
-    </table>
-  </section>
-</main>
+<script>
+(function () {
+  const $ = s => document.querySelector(s), $$ = s => Array.from(document.querySelectorAll(s));
+  const wrap = $('#drawerWrap'), drawer = $('#drawer');
+  function state() {
+    const h = location.hash.slice(1), i = h.indexOf('?');
+    return { page: (i < 0 ? h : h.slice(0, i)) || 'sites', params: new URLSearchParams(i < 0 ? '' : h.slice(i + 1)) };
+  }
+  function setHash(page, params) {
+    const q = params.toString();
+    history.replaceState(null, '', '#' + page + (q ? '?' + q : ''));
+    apply();
+  }
+  function apply() {
+    const st = state();
+    if (!$('#p-' + st.page)) st.page = 'sites';
+    $$('.side a').forEach(a => a.classList.toggle('on', a.dataset.p === st.page));
+    $$('.page').forEach(p => p.classList.toggle('on', p.id === 'p-' + st.page));
+    const list = st.params.get('view') === 'list';
+    $('#sitesView').classList.toggle('view-list', list);
+    $$('#viewseg button').forEach(b => b.classList.toggle('on', (b.dataset.v === 'list') === list));
+    const tpl = st.page === 'sites' && st.params.get('site') && document.getElementById('panel-' + st.params.get('site'));
+    if (tpl) { drawer.replaceChildren(tpl.content.cloneNode(true)); drawer.scrollTop = 0; wrap.classList.add('open'); }
+    else { wrap.classList.remove('open'); drawer.replaceChildren(); }
+  }
+  function openSite(id) { const st = state(); st.params.set('site', id); setHash('sites', st.params); }
+  function closeSite() { const st = state(); st.params.delete('site'); setHash(st.page, st.params); }
+  function filter() {
+    const q = $('#q').value.trim().toLowerCase(), fv = $('#fv').value, fo = $('#fo').value, by = $('#fs').value;
+    let shown = 0;
+    for (const box of [$('#grid'), $('#list tbody')]) {
+      const items = Array.from(box.children);
+      items.sort((a, b) => by === 'name' ? a.dataset.name.localeCompare(b.dataset.name)
+        : by === 'size' ? b.dataset.bytes - a.dataset.bytes : b.dataset.updated - a.dataset.updated);
+      for (const el of items) {
+        const ok = (!fv || el.dataset.vis === fv) && (!fo || el.dataset.owner === fo) && (!q || el.dataset.text.includes(q));
+        el.hidden = !ok; if (ok && box.id === 'grid') shown++;
+        box.appendChild(el);
+      }
+    }
+    $('#nomatch').hidden = shown > 0 || !$('#grid').children.length;
+  }
+  document.addEventListener('click', e => {
+    const copy = e.target.closest('[data-copy]');
+    if (copy) { navigator.clipboard && navigator.clipboard.writeText(copy.dataset.copy); copy.textContent = 'Copied'; return; }
+    if (e.target.closest('[data-close]')) { closeSite(); return; }
+    const site = e.target.closest('.site');
+    if (site) { openSite(site.dataset.id); return; }
+    const n = e.target.closest('.side a');
+    if (n) { e.preventDefault(); setHash(n.dataset.p, new URLSearchParams()); return; }
+    const v = e.target.closest('#viewseg button');
+    if (v) { const st = state(); if (v.dataset.v === 'list') st.params.set('view', 'list'); else st.params.delete('view'); setHash('sites', st.params); }
+  });
+  $('#scrim').onclick = closeSite;
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') closeSite();
+    if (e.key === '/' && !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) { e.preventDefault(); $('#q').focus(); }
+  });
+  document.addEventListener('submit', () => sessionStorage.setItem('ah-admin-return', location.hash));
+  const back = sessionStorage.getItem('ah-admin-return');
+  sessionStorage.removeItem('ah-admin-return');
+  if (!location.hash && back) history.replaceState(null, '', back);
+  $('#q').oninput = filter; $('#fv').onchange = filter; $('#fo').onchange = filter; $('#fs').onchange = filter;
+  window.addEventListener('hashchange', apply);
+  filter(); apply();
+})();
+</script>
+</body>
+</html>
+{{define "name"}}{{with .Display}}{{if .Fallback}}<span class="fallback">{{.Text}}</span> <span class="faint mono">{{$.Short}}</span>{{else}}{{.Text}}{{end}}{{end}}{{end}}
+{{define "chips"}}{{range .Tags}}<span class="tag">{{.}}</span>{{end}}{{if .HasPassword}}<span class="pill plain">Password</span>{{end}}{{range .ActiveLinks}}<span class="pill plain">Link · expires {{.ExpiresAt.UTC.Format "Jan 2"}}</span>{{end}}{{range .SameAs}}<span class="pill warn">Same content as {{short .}}</span>{{end}}{{end}}
+{{define "access"}}{{if .HasPassword}}Password{{end}}{{range $i, $l := .ActiveLinks}}{{if or $i $.HasPassword}}, {{end}}Link · expires {{$l.ExpiresAt.UTC.Format "Jan 2"}}{{end}}{{if and (not .HasPassword) (not .ActiveLinks)}}—{{end}}{{end}}

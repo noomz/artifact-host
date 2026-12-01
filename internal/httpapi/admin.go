@@ -7,10 +7,12 @@ import (
 	"errors"
 	"html/template"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/noomz/artifact-host/internal/domain"
+	"github.com/noomz/artifact-host/internal/meta"
 )
 
 //go:embed templates/*.html
@@ -18,7 +20,7 @@ var adminFS embed.FS
 
 var (
 	tplLogin     = template.Must(template.ParseFS(adminFS, "templates/login.html"))
-	tplDashboard = template.Must(template.ParseFS(adminFS, "templates/dashboard.html"))
+	tplDashboard = template.Must(template.New("dashboard.html").Funcs(template.FuncMap{"short": shortID[domain.SiteID], "bytes": formatBytes, "initial": initial}).ParseFS(adminFS, "templates/dashboard.html"))
 	tplIssued    = template.Must(template.ParseFS(adminFS, "templates/issued.html"))
 )
 
@@ -44,7 +46,8 @@ type linkView struct {
 }
 
 type siteView struct {
-	domain.Site
+	meta.AdminSite
+	TeamName    string
 	HasPassword bool
 	Links       []linkView
 	Thumb       bool
@@ -53,16 +56,126 @@ type siteView struct {
 	Tags []domain.Tag
 	// DataBytes is the site's live data bytes (site-data I.admin).
 	DataBytes int64
+	// SameAs are the other sites whose current version has the same digest.
+	SameAs []domain.SiteID
 }
 
 // DataSize is DataBytes for the dashboard.
 func (v siteView) DataSize() string { return formatBytes(v.DataBytes) }
 
+// Size is the current version's bytes for the dashboard.
+func (v siteView) Size() string { return formatBytes(v.Bytes) }
+
+// Short is the site id's 8-character prefix.
+func (v siteView) Short() string { return shortID(v.ID) }
+
+// displayName is what the dashboard calls a site. Fallback is set when the
+// text is not the site's own name.
+type displayName struct {
+	Text     string
+	Fallback bool
+}
+
+// Display is the site's name, else its page title, else "Untitled".
+func (v siteView) Display() displayName {
+	switch {
+	case v.Name != "":
+		return displayName{Text: v.Name}
+	case v.Title != "":
+		return displayName{Text: v.Title, Fallback: true}
+	default:
+		return displayName{Text: "Untitled", Fallback: true}
+	}
+}
+
+// OwnerLabel is the owner's name, or the owner id's prefix if the user is gone.
+func (v siteView) OwnerLabel() string {
+	if v.OwnerName != "" {
+		return v.OwnerName
+	}
+	return shortID(v.Owner)
+}
+
+// OwnerShort is the owner id's 8-character prefix.
+func (v siteView) OwnerShort() string { return shortID(v.Owner) }
+
+// UpdatedText is when the current version was published.
+func (v siteView) UpdatedText() string {
+	if v.Updated.IsZero() {
+		return "—"
+	}
+	return v.Updated.UTC().Format("Jan 2, 2006")
+}
+
+// ActiveLinks are the site's links that have not expired.
+func (v siteView) ActiveLinks() []linkView {
+	var out []linkView
+	for _, l := range v.Links {
+		if !l.Expired {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// SearchText is what the dashboard search matches, lower-cased.
+func (v siteView) SearchText() string {
+	parts := []string{v.Name, v.Title, string(v.ID), v.Path, v.OwnerName}
+	for _, t := range v.Tags {
+		parts = append(parts, string(t))
+	}
+	return strings.ToLower(strings.Join(parts, " "))
+}
+
+// CurrentVersion is the current version among Versions, or nil.
+func (v siteView) CurrentVersion() *meta.VersionInfo {
+	for i := range v.Versions {
+		if v.Versions[i].ID == v.Current {
+			return &v.Versions[i]
+		}
+	}
+	return nil
+}
+
+// initial is a name's first letter, upper-cased, for an avatar.
+func initial(name string) string {
+	for _, r := range name {
+		return strings.ToUpper(string(r))
+	}
+	return "?"
+}
+
+func shortID[T ~string](id T) string {
+	if len(id) > 8 {
+		return string(id[:8])
+	}
+	return string(id)
+}
+
+type userView struct {
+	domain.User
+	Sites int
+}
+
+// dashStats is the summary strip over the Sites page.
+type dashStats struct {
+	Sites, Public, Team, Owner int
+	ActiveLinks                int
+	StoredBytes, DataBytes     int64
+	// Duplicates counts copies: each group of sites with the same content
+	// adds its size less one.
+	Duplicates int
+}
+
+func (s dashStats) Stored() string { return formatBytes(s.StoredBytes) }
+func (s dashStats) Data() string   { return formatBytes(s.DataBytes) }
+
 type dashData struct {
-	Users  []domain.User
+	Users  []userView
 	Teams  []teamView
 	Sites  []siteView
 	Quotas []quotaView
+	Stats  dashStats
 	Base   string
 	Err    string
 	CSRF   string
@@ -361,9 +474,13 @@ func (s *Server) loadDash(r *http.Request) (dashData, error) {
 		}
 		tv = append(tv, teamView{Team: t, Members: ms})
 	}
-	sites, err := s.Host.Meta.ListSites(ctx)
+	sites, err := s.Host.Meta.AdminSites(ctx)
 	if err != nil {
 		return dashData{}, err
+	}
+	teamNames := map[domain.TeamID]string{}
+	for _, t := range teams {
+		teamNames[t.ID] = t.Name
 	}
 	thumbs, err := s.Host.ThumbnailSites(ctx)
 	if err != nil {
@@ -396,13 +513,61 @@ func (s *Server) loadDash(r *http.Request) (dashData, error) {
 		if err != nil {
 			return dashData{}, err
 		}
-		views = append(views, siteView{Site: site, HasPassword: access.HasPassword, Links: links, Thumb: thumbs[site.ID], Path: path, Tags: tags[domain.NodeID(site.ID)], DataBytes: dataBytes[site.ID]})
+		views = append(views, siteView{AdminSite: site, TeamName: teamNames[site.Team], HasPassword: access.HasPassword, Links: links, Thumb: thumbs[site.ID], Path: path, Tags: tags[domain.NodeID(site.ID)], DataBytes: dataBytes[site.ID]})
 	}
+	stats := markSameContent(views)
+	sort.SliceStable(views, func(i, j int) bool { return views[i].Updated.After(views[j].Updated) })
 	quotas, err := s.quotaViews(r)
 	if err != nil {
 		return dashData{}, err
 	}
-	return dashData{Users: users, Teams: tv, Sites: views, Quotas: quotas, Base: s.BaseURL}, nil
+	owned := map[domain.UserID]int{}
+	for _, v := range views {
+		owned[v.Owner]++
+	}
+	uv := make([]userView, len(users))
+	for i, u := range users {
+		uv[i] = userView{User: u, Sites: owned[u.ID]}
+	}
+	return dashData{Users: uv, Teams: tv, Sites: views, Quotas: quotas, Stats: stats, Base: s.BaseURL}, nil
+}
+
+// markSameContent sets each site's SameAs to the other sites whose current
+// version has its digest, and sums the dashboard's stats. A site with no
+// digest yet matches nothing.
+func markSameContent(views []siteView) dashStats {
+	groups := map[string][]domain.SiteID{}
+	var st dashStats
+	for _, v := range views {
+		if v.Digest != "" {
+			groups[v.Digest] = append(groups[v.Digest], v.ID)
+		}
+		st.Sites++
+		switch v.Visibility {
+		case domain.VisPublic:
+			st.Public++
+		case domain.VisTeam:
+			st.Team++
+		case domain.VisOwner:
+			st.Owner++
+		}
+		st.ActiveLinks += len(v.ActiveLinks())
+		st.StoredBytes += v.Stored
+		st.DataBytes += v.DataBytes
+	}
+	for _, g := range groups {
+		if len(g) > 1 {
+			st.Duplicates += len(g) - 1
+		}
+	}
+	for i := range views {
+		for _, id := range groups[views[i].Digest] {
+			if id != views[i].ID && views[i].Digest != "" {
+				views[i].SameAs = append(views[i].SameAs, id)
+			}
+		}
+	}
+	return st
 }
 
 func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) bool {

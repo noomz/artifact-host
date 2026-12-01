@@ -456,7 +456,7 @@ func TestAdminFormsCarryCSRF(t *testing.T) {
 			t.Fatalf("dashboard missing %s: %s", action, b)
 		}
 	}
-	if !strings.HasSuffix(strings.TrimSpace(string(b)), "</main>") {
+	if !strings.HasSuffix(strings.TrimSpace(string(b)), "</html>") {
 		t.Fatalf("dashboard render stopped early: %s", b)
 	}
 }
