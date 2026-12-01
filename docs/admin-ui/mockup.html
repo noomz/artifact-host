@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>artifact-host admin — redesign mockup</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0e0f11; --panel: #16181b; --panel-2: #1c1f23; --line: #262a2f; --line-2: #31363c;
+    --text: #e8eaed; --dim: #9aa1a9; --faint: #6b727a;
+    --accent: #7aa2ff; --green: #4ade80; --amber: #fbbf24; --red: #f87171; --blue: #60a5fa;
+    --radius: 10px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  button, input, select { font: inherit; color: inherit; }
+  .mono { font-family: var(--mono); font-size: 12px; }
+  .dim { color: var(--dim); } .faint { color: var(--faint); }
+
+  /* shell */
+  .shell { display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
+  nav.side { border-right: 1px solid var(--line); padding: 18px 12px; position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 2px; }
+  .brand { font-weight: 650; letter-spacing: -0.01em; padding: 4px 10px 18px; display: flex; align-items: center; gap: 8px; }
+  .brand i { width: 18px; height: 18px; border-radius: 5px; background: linear-gradient(135deg, var(--accent), #a78bfa); display: inline-block; }
+  .side a { display: flex; justify-content: space-between; align-items: center; padding: 7px 10px; border-radius: 7px; color: var(--dim); }
+  .side a:hover { background: var(--panel); text-decoration: none; color: var(--text); }
+  .side a.on { background: var(--panel-2); color: var(--text); }
+  .side a .n { font-size: 12px; color: var(--faint); }
+  .side .grow { flex: 1; }
+  .side .who { padding: 10px; border-top: 1px solid var(--line); font-size: 12px; color: var(--faint); display: flex; justify-content: space-between; align-items: center; }
+  main { padding: 26px 32px 60px; max-width: 1240px; }
+  .page { display: none; } .page.on { display: block; }
+  h1 { font-size: 20px; margin: 0; font-weight: 650; letter-spacing: -0.01em; }
+  .head { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 18px; gap: 16px; }
+  .sub { color: var(--dim); font-size: 13px; margin-top: 2px; }
+
+  /* stats */
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 22px; }
+  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; }
+  .stat b { display: block; font-size: 20px; font-weight: 650; }
+  .stat span { color: var(--dim); font-size: 12px; }
+
+  /* toolbar */
+  .toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
+  .search { flex: 1; min-width: 220px; position: relative; }
+  .search input { width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px 8px 32px; outline: none; }
+  .search input:focus { border-color: var(--accent); }
+  .search::before { content: "⌕"; position: absolute; left: 11px; top: 6px; color: var(--faint); font-size: 16px; }
+  .seg { display: inline-flex; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
+  .seg button { background: none; border: 0; padding: 5px 10px; border-radius: 6px; color: var(--dim); cursor: pointer; font-size: 13px; }
+  .seg button.on { background: var(--panel-2); color: var(--text); }
+  select.f { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
+  .btn { background: var(--panel-2); border: 1px solid var(--line-2); padding: 7px 12px; border-radius: 8px; cursor: pointer; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #0b1020; font-weight: 600; }
+  .btn.danger { background: transparent; border-color: #5b2626; color: var(--red); }
+  .btn.sm { padding: 4px 9px; font-size: 12px; }
+
+  /* pills */
+  .pill { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; padding: 1px 8px; border-radius: 99px; border: 1px solid var(--line-2); color: var(--dim); white-space: nowrap; }
+  .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .pill.public { color: var(--green); border-color: #1f4d33; }
+  .pill.team { color: var(--blue); border-color: #1e3a5f; }
+  .pill.owner { color: var(--dim); }
+  .pill.plain::before { display: none; }
+  .pill.warn { color: var(--amber); border-color: #5a4512; }
+  .tag { font-size: 11.5px; padding: 1px 7px; border-radius: 5px; background: #222730; color: #c3cad3; }
+
+  /* grid */
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); position: relative; cursor: pointer; transition: border-color .12s, transform .12s; }
+  .card:hover { border-color: var(--line-2); transform: translateY(-1px); }
+  .card.dup { border-color: #5a4512; }
+  .thumb { border-radius: var(--radius) var(--radius) 0 0; aspect-ratio: 16/10; background: #0b0c0e center/cover no-repeat; border-bottom: 1px solid var(--line); position: relative; }
+  .thumb .vis { position: absolute; top: 8px; left: 8px; background: rgba(14,15,17,.85); }
+  .thumb .none { position: absolute; inset: 0; display: grid; place-items: center; color: var(--faint); font-size: 12px; }
+  .card .body { padding: 10px 12px 12px; }
+  .card .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card .title .fallback { font-style: italic; color: var(--dim); font-weight: 500; }
+  .card .meta { color: var(--faint); font-size: 12px; display: flex; gap: 6px; align-items: center; margin-top: 2px; white-space: nowrap; overflow: hidden; }
+  .card .chips { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 8px; min-height: 20px; }
+
+  /* tables */
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  th { text-align: left; font-weight: 500; color: var(--faint); font-size: 12px; padding: 9px 12px; border-bottom: 1px solid var(--line); background: #141619; }
+  td { padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  tr:last-child td { border-bottom: 0; }
+  tr.click { cursor: pointer; } tr.click:hover td { background: #191c20; }
+  .mini { width: 64px; height: 40px; border-radius: 5px; background: #0b0c0e center/cover; border: 1px solid var(--line); }
+  .list { display: none; } .view-list .list { display: table; } .view-list .grid { display: none; }
+
+  /* drawer */
+  #drawerWrap { position: relative; z-index: 20; }
+  .scrim { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: none; }
+  .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(520px, 100vw); background: var(--panel); border-left: 1px solid var(--line); transform: translateX(100%); transition: transform .18s ease; overflow-y: auto; }
+  .open .scrim { display: block; } .open .drawer { transform: none; }
+  .drawer header { padding: 16px 20px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; position: sticky; top: 0; background: var(--panel); }
+  .drawer .x { background: none; border: 0; color: var(--dim); font-size: 20px; cursor: pointer; line-height: 1; }
+  .drawer .big { aspect-ratio: 16/10; margin: 16px 20px 0; border-radius: 8px; border: 1px solid var(--line); background: #0b0c0e center/cover; }
+  .sec { padding: 16px 20px; border-bottom: 1px solid var(--line); }
+  .sec h3 { margin: 0 0 10px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); font-weight: 600; }
+  dl { display: grid; grid-template-columns: 110px 1fr; gap: 7px 12px; margin: 0; }
+  dt { color: var(--dim); } dd { margin: 0; }
+  .kv-row { display: flex; justify-content: space-between; align-items: center; padding: 7px 0; border-bottom: 1px dashed var(--line); }
+  .kv-row:last-child { border-bottom: 0; }
+  .danger-zone { border: 1px solid #4a2020; border-radius: 8px; padding: 12px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .note { background: #2a210a; border: 1px solid #5a4512; color: #f6d68a; border-radius: 8px; padding: 9px 12px; font-size: 13px; }
+
+  /* people + quotas */
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; }
+  .box h2 { font-size: 14px; margin: 0 0 12px; display: flex; justify-content: space-between; align-items: center; }
+  .inline-form { display: flex; gap: 8px; margin-bottom: 12px; }
+  .inline-form input { flex: 1; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
+  .avatar { width: 26px; height: 26px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 12px; font-weight: 600; background: #283149; color: #c7d2fe; margin-right: 8px; }
+  .bar { height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; margin-top: 6px; }
+  .bar i { display: block; height: 100%; background: var(--accent); }
+  .bar.over i { background: var(--red); }
+  .annot { position: relative; }
+  .ann { display: none; }
+  body.annotate .ann { display: inline-block; position: absolute; z-index: 5; background: #fde047; color: #1a1600; font-size: 11px; font-weight: 700; border-radius: 99px; width: 18px; height: 18px; text-align: center; line-height: 18px; box-shadow: 0 0 0 3px rgba(253,224,71,.25); }
+  .legend { position: fixed; bottom: 16px; right: 16px; background: #fefce8; color: #1a1600; border-radius: 10px; padding: 12px 14px; width: 330px; font-size: 12.5px; box-shadow: 0 10px 30px rgba(0,0,0,.4); display: none; }
+  body.annotate .legend { display: block; }
+  .legend ol { margin: 6px 0 0; padding-left: 18px; } .legend li { margin: 3px 0; }
+  .legend b.new { background: #1a1600; color: #fde047; padding: 0 5px; border-radius: 4px; font-size: 10.5px; }
+  .toggle-ann { position: fixed; bottom: 16px; left: 236px; }
+</style>
+<body class="annotate">
+<div class="shell" id="app">
+  <nav class="side">
+    <div class="brand"><i></i>artifact-host</div>
+    <a href="#sites" class="on" data-p="sites">Sites <span class="n">11</span></a>
+    <a href="#people" data-p="people">Users &amp; teams <span class="n">1 · 0</span></a>
+    <a href="#quotas" data-p="quotas">Storage &amp; quotas</a>
+    <div class="grow"></div>
+    <div class="who">admin session <button class="btn sm">Sign out</button></div>
+  </nav>
+
+  <main>
+    <!-- SITES -->
+    <section class="page on" id="p-sites">
+      <div class="head">
+        <div><h1>Sites</h1><div class="sub">Everything published to artifacts.noomz.space · <span style="color:var(--amber)">mockup: names and IDs are real, sizes, dates, access and thumbnails are samples</span></div></div>
+      </div>
+      <div class="stats annot">
+        <span class="ann" style="top:-8px;left:-8px">1</span>
+        <div class="stat"><b>11</b><span>sites · 7 public · 4 owner</span></div>
+        <div class="stat"><b>1</b><span>possible duplicate</span></div>
+        <div class="stat"><b>0</b><span>active share links</span></div>
+        <div class="stat"><b>38.4 MiB</b><span>stored · 0 B site data</span></div>
+      </div>
+      <div class="toolbar annot">
+        <span class="ann" style="top:-8px;left:-8px">2</span>
+        <div class="search"><input id="q" placeholder="Search name, page title, ID, tag, path"></div>
+        <select class="f" id="fv"><option value="">All visibility</option><option>public</option><option>team</option><option>owner</option></select>
+        <select class="f"><option>All owners</option><option>noomz</option></select>
+        <select class="f"><option>Newest first</option><option>Name</option><option>Largest</option></select>
+        <div class="seg" id="viewseg"><button class="on" data-v="grid">Grid</button><button data-v="list">List</button></div>
+      </div>
+      <div id="sitesView">
+        <div class="grid" id="grid"></div>
+        <table class="list" id="list">
+          <thead><tr><th></th><th>Site</th><th>Visibility</th><th>Owner</th><th>Path</th><th>Access</th><th>Updated</th><th>Size</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- PEOPLE -->
+    <section class="page" id="p-people">
+      <div class="head"><div><h1>Users &amp; teams</h1><div class="sub">Tokens, team membership</div></div></div>
+      <div class="two">
+        <div class="box">
+          <h2>Users <span class="faint mono">1</span></h2>
+          <form class="inline-form" onsubmit="return false"><input placeholder="New user name"><button class="btn primary">Create</button></form>
+          <table><tbody>
+            <tr><td><span class="avatar">N</span>noomz<div class="faint mono" style="margin-left:34px">7ddbf49e…10c7</div></td><td class="dim">11 sites · 38.4 MiB</td>
+            <td style="text-align:right;white-space:nowrap"><button class="btn sm">Rotate token</button> <button class="btn sm danger">Delete</button></td></tr>
+          </tbody></table>
+        </div>
+        <div class="box">
+          <h2>Teams <span class="faint mono">0</span></h2>
+          <form class="inline-form" onsubmit="return false"><input placeholder="New team name"><button class="btn primary">Create</button></form>
+          <div class="faint" style="padding:18px 4px">No teams yet. A team owns projects and shares <span class="pill team plain">team</span> sites with its members.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- QUOTAS -->
+    <section class="page" id="p-quotas">
+      <div class="head"><div><h1>Storage &amp; quotas</h1><div class="sub">Usage against each owner's limit</div></div></div>
+      <table>
+        <thead><tr><th>Owner</th><th style="width:40%">Usage</th><th>Limit</th><th></th></tr></thead>
+        <tbody>
+          <tr><td><span class="avatar">N</span>noomz <span class="faint mono">user</span></td>
+            <td>38.4 MiB of 1 GiB<div class="bar"><i style="width:3.75%"></i></div></td>
+            <td>1 GiB <span class="faint">(default)</span></td>
+            <td style="text-align:right"><form class="inline-form" style="margin:0;justify-content:flex-end" onsubmit="return false"><input style="max-width:140px" placeholder="e.g. 2GiB"><button class="btn sm">Set</button></form></td></tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+</div>
+
+<div id="drawerWrap">
+  <div class="scrim" id="scrim"></div>
+  <aside class="drawer" id="drawer"></aside>
+</div>
+
+<button class="btn sm toggle-ann" id="annBtn">Hide notes</button>
+<div class="legend">
+  <b>What changes</b> (numbered pins on the page)
+  <ol>
+    <li>Summary strip: counts by visibility, open links, storage.</li>
+    <li>One search box and filters; grid or list. Search reads the page title too.</li>
+    <li>Card: thumbnail, visibility badge on the image, owner <i>name</i> (not hex id), path, update time.</li>
+    <li>Untitled site shows its page &lt;title&gt; in italics, then a short id. <b class="new">needs data</b></li>
+    <li>"Same content as …" flag on copies. <b class="new">needs data</b></li>
+    <li>Click a site: side panel with access, data, versions, and a separate danger zone. Delete asks you to type the site ID prefix.</li>
+  </ol>
+  <div style="margin-top:6px;color:#5c5200">Users/teams and quotas move to their own pages in the left nav.</div>
+</div>
+
+<script>
+const T = id => { const h = parseInt(id.slice(0, 6), 16) % 360; return "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400"><rect width="640" height="400" fill="hsl(' + h + ',30%,88%)"/><rect x="40" y="40" width="260" height="26" rx="4" fill="hsl(' + h + ',25%,30%)"/><rect x="40" y="84" width="380" height="12" rx="3" fill="hsl(' + h + ',15%,60%)"/><rect x="40" y="200" width="170" height="120" rx="8" fill="#fff"/><rect x="230" y="200" width="170" height="120" rx="8" fill="#fff"/><rect x="420" y="200" width="180" height="120" rx="8" fill="hsl(' + h + ',40%,75%)"/></svg>').replace(/[()']/g, c => '%' + c.charCodeAt(0).toString(16)); };
+const sites = [
+  {id:'5346585f28f5402299dc95828efd58a4', name:'', title:'Studio dashboard', vis:'public', path:'Default', tags:[], updated:'Nov 2', size:'2.1 KiB', dup:'3194f5bd', access:[]},
+  {id:'3194f5bdb4185b943b840cb9046ce28e', name:'', title:'Studio dashboard', vis:'owner', path:'Default', tags:[], updated:'Nov 2', size:'2.1 KiB', dup:'5346585f', access:[]},
+  {id:'782ccea1cda47a6d843dedad332de755', name:'Moonlander All Layers', vis:'public', path:'Default', tags:['keyboard'], updated:'Nov 24', size:'412 KiB', access:[]},
+  {id:'a30cd962fc20549770415478dbc6bfc9', name:'AeroSpace Internals', vis:'public', path:'Default', tags:[], updated:'Nov 21', size:'1.3 MiB', access:[]},
+  {id:'87a6fb4be0e65daba954fc18425a301f', name:'Thai Meeting Transcriber', vis:'public', path:'Default', tags:[], updated:'Nov 28', size:'96 KiB', access:[]},
+  {id:'eb52cfae1d684f07596219d9e735015b', name:'Own-meeting ASR refs (correction sheet)', vis:'owner', path:'Default', tags:[], updated:'Nov 27', size:'18 KiB', access:['Password']},
+  {id:'f3d7ba67aa7ff747912a6e30b2a7d18d', name:'P1 Gen 3 repair shopping list', vis:'owner', path:'Default', tags:[], updated:'Nov 26', size:'22 KiB', access:['Link · expires Dec 8']},
+  {id:'9304b0d2e9ad21b2e829f9470e43d8c5', name:'', title:'Firefox New Tab wallpapers', vis:'public', path:'Default', tags:[], updated:'Nov 19', size:'31 MiB', access:[]},
+  {id:'b42aeab97f656abad840e1ea0c0bc887', name:'', title:'The Leak Is in the Hand-off — a scoop on arXiv 2611.23346', vis:'public', path:'Default', tags:[], updated:'Nov 29', size:'64 KiB', access:[]},
+  {id:'dac6a2c2a616927d95866a204768c6be', name:'', title:'noomz-themes reports', vis:'public', path:'Default', tags:[], updated:'Nov 12', size:'5.2 MiB', access:[]},
+  {id:'ecce9ea63074eb04e5b0484eacb787c2', name:'', title:'hello', vis:'public', path:'Default', tags:[], updated:'Nov 1', size:'0.2 KiB', access:[]},
+];
+const short = id => id.slice(0, 8);
+const titleHTML = s => s.name ? esc(s.name) : '<span class="fallback">' + esc(s.title || 'Untitled') + '</span> <span class="faint mono">' + short(s.id) + '</span>';
+function esc(t) { return t.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function chips(s) {
+  let h = s.tags.map(t => '<span class="tag">' + esc(t) + '</span>').join('');
+  h += s.access.map(a => '<span class="pill plain">' + a + '</span>').join('');
+  if (s.dup) h += '<span class="pill warn">Same content as ' + s.dup + '</span>';
+  return h;
+}
+function render() {
+  const q = document.getElementById('q').value.toLowerCase(), fv = document.getElementById('fv').value;
+  const rows = sites.filter(s => (!fv || s.vis === fv) && (!q || [s.name, s.title, s.id, s.path, ...s.tags].join(' ').toLowerCase().includes(q)));
+  document.getElementById('grid').innerHTML = rows.map((s, i) =>
+    '<div class="card annot' + (s.dup ? ' dup' : '') + '" data-id="' + s.id + '">' +
+      (i === 0 ? '<span class="ann" style="top:-8px;right:-8px">5</span>' : '') +
+      (i === 1 ? '<span class="ann" style="top:-8px;right:-8px">6</span>' : '') +
+      (s.id.startsWith('9304') ? '<span class="ann" style="top:-8px;right:-8px">4</span>' : '') +
+      (s.id.startsWith('782c') ? '<span class="ann" style="top:-8px;right:-8px">3</span>' : '') +
+      '<div class="thumb" style="background-image:url(' + T(s.id) + ')"><span class="pill ' + s.vis + ' vis">' + s.vis + '</span></div>' +
+      '<div class="body"><div class="title">' + titleHTML(s) + '</div>' +
+      '<div class="meta">noomz · ' + esc(s.path) + ' · ' + s.updated + ' · ' + s.size + '</div>' +
+      '<div class="chips">' + chips(s) + '</div></div></div>').join('') || '<div class="faint">No sites match.</div>';
+  document.querySelector('#list tbody').innerHTML = rows.map(s =>
+    '<tr class="click" data-id="' + s.id + '"><td><div class="mini" style="background-image:url(' + T(s.id) + ')"></div></td>' +
+    '<td><div>' + titleHTML(s) + '</div><div style="margin-top:3px;display:flex;gap:5px">' + chips(s) + '</div></td>' +
+    '<td><span class="pill ' + s.vis + '">' + s.vis + '</span></td><td>noomz</td><td class="dim">' + esc(s.path) + '</td>' +
+    '<td class="dim">' + (s.access.join(', ') || '—') + '</td><td class="dim">' + s.updated + '</td><td class="dim">' + s.size + '</td></tr>').join('');
+}
+function openSite(id) {
+  const s = sites.find(x => x.id === id);
+  document.getElementById('drawer').innerHTML =
+    '<header><div><div style="font-weight:650;font-size:16px">' + titleHTML(s) + '</div>' +
+    '<div class="faint" style="margin-top:4px;display:flex;gap:6px;align-items:center"><span class="pill ' + s.vis + '">' + s.vis + '</span> noomz · ' + esc(s.path) + '</div></div>' +
+    '<button class="x" onclick="closeSite()">×</button></header>' +
+    '<div class="big" style="background-image:url(' + T(s.id) + ')"></div>' +
+    (s.dup ? '<div class="sec"><div class="note">Same files as <a href="#" onclick="openSite(sites.find(x=>x.id.startsWith(\'' + s.dup + '\')).id);return false">' + s.dup + '</a>. Published as a separate site, so it has its own URL and visibility. Delete one if the copy is not on purpose.</div></div>' : '') +
+    '<div class="sec"><h3>Overview</h3><dl>' +
+      '<dt>URL</dt><dd><a class="mono" href="#">' + short(s.id) + '.u.artifacts.noomz.space ↗</a></dd>' +
+      '<dt>Site ID</dt><dd class="mono">' + s.id + ' <button class="btn sm">Copy</button></dd>' +
+      '<dt>Owner</dt><dd>noomz <span class="faint mono">7ddbf49e…</span></dd>' +
+      '<dt>Team</dt><dd class="faint">none</dd>' +
+      '<dt>Tags</dt><dd>' + (s.tags.map(t => '<span class="tag">' + t + '</span>').join(' ') || '<span class="faint">none</span>') + '</dd>' +
+      '<dt>Current</dt><dd>v3 · ' + s.updated + ' · ' + s.size + '</dd></dl></div>' +
+    '<div class="sec"><h3>Access</h3>' +
+      '<div class="kv-row"><span>Password</span>' + (s.access.includes('Password') ? '<button class="btn sm danger">Clear</button>' : '<span class="faint">not set</span>') + '</div>' +
+      '<div class="kv-row"><span>Share links</span>' + (s.access.some(a => a.startsWith('Link')) ? '<span>review · expires Dec 8 <button class="btn sm danger">Revoke</button></span>' : '<span class="faint">none</span>') + '</div></div>' +
+    '<div class="sec"><h3>Site data</h3><div class="kv-row"><span>Off · 0 B</span><span class="faint">only owner/team sites with a password or link can store data</span></div></div>' +
+    '<div class="sec"><h3>Versions</h3>' +
+      ['v3 · ' + s.updated + ' · current', 'v2 · earlier', 'v1 · first publish'].map(v => '<div class="kv-row"><span class="dim">' + v + '</span></div>').join('') + '</div>' +
+    '<div class="sec"><h3>Danger zone</h3><div class="danger-zone"><div><b>Delete site</b><div class="faint" style="font-size:12px">Removes every version and its files from S3. Type the site ID prefix to confirm.</div></div><button class="btn danger">Delete…</button></div></div>';
+  document.getElementById('drawerWrap').classList.add('open');
+}
+function closeSite() { document.getElementById('drawerWrap').classList.remove('open'); }
+document.addEventListener('click', e => {
+  const c = e.target.closest('[data-id]'); if (c) openSite(c.dataset.id);
+  const n = e.target.closest('.side a'); if (n) { e.preventDefault();
+    document.querySelectorAll('.side a').forEach(a => a.classList.toggle('on', a === n));
+    document.querySelectorAll('.page').forEach(p => p.classList.toggle('on', p.id === 'p-' + n.dataset.p)); }
+  const v = e.target.closest('#viewseg button'); if (v) {
+    document.querySelectorAll('#viewseg button').forEach(b => b.classList.toggle('on', b === v));
+    document.getElementById('sitesView').classList.toggle('view-list', v.dataset.v === 'list'); }
+});
+document.getElementById('scrim').onclick = closeSite;
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSite(); if (e.key === '/' && document.activeElement.tagName !== 'INPUT') { e.preventDefault(); document.getElementById('q').focus(); } });
+document.getElementById('q').oninput = render; document.getElementById('fv').onchange = render;
+document.getElementById('annBtn').onclick = e => { const on = document.body.classList.toggle('annotate'); e.target.textContent = on ? 'Hide notes' : 'Show notes'; };
+render();
+if (location.hash === '#open') openSite(sites[1].id);
+</script>
+</body>
+</html>
