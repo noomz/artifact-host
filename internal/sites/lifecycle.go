@@ -22,10 +22,7 @@ const leaseTTL = time.Minute
 // files.
 func (h *Host) publishVersion(ctx context.Context, site domain.SiteID, files []domain.File, c meta.Commit) (domain.VersionID, error) {
 	ver := domain.VersionID(NewID())
-	inventory := make([]domain.VersionFile, len(files))
-	for i, f := range files {
-		inventory[i] = domain.VersionFile{Path: f.Path, Size: int64(len(f.Body)), ContentType: f.ContentType}
-	}
+	content := versionContent(files)
 
 	unlock := h.locks.lock(site)
 	if h.Retention.Prune {
@@ -35,7 +32,7 @@ func (h *Host) publishVersion(ctx context.Context, site domain.SiteID, files []d
 			log.Printf("prune %s before publish: %v", site, err)
 		}
 	}
-	if err := h.admit(ctx, site, ver, inventory); err != nil {
+	if err := h.admit(ctx, site, ver, content); err != nil {
 		unlock()
 		return "", err
 	}
@@ -68,7 +65,7 @@ func (h *Host) publishVersion(ctx context.Context, site domain.SiteID, files []d
 // admit begins the version if its owner's quota admits it. It holds the
 // owner's lock, so the owner's live data bytes cannot change between the read
 // here and the admission (site-data V7). The caller holds the site lock.
-func (h *Host) admit(ctx context.Context, site domain.SiteID, ver domain.VersionID, inventory []domain.VersionFile) error {
+func (h *Host) admit(ctx context.Context, site domain.SiteID, ver domain.VersionID, content meta.Content) error {
 	owner, unlock, err := h.lockSiteOwner(ctx, site)
 	if err != nil {
 		return err
@@ -79,7 +76,7 @@ func (h *Host) admit(ctx context.Context, site domain.SiteID, ver domain.Version
 		return err
 	}
 	now := h.now()
-	return h.Meta.AdmitVersion(ctx, site, ver, inventory, now.Add(h.lease), now,
+	return h.Meta.AdmitVersion(ctx, site, ver, content, now.Add(h.lease), now,
 		meta.Admission{Owner: owner, DataBytes: data, DefaultLimit: h.DefaultQuota})
 }
 

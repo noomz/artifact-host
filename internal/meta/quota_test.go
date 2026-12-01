@@ -53,7 +53,7 @@ func (f quotaFixture) admit(site domain.SiteID, ver domain.VersionID, size int64
 	if err != nil {
 		return err
 	}
-	return f.db.AdmitVersion(f.ctx, site, ver, files, f.now.Add(time.Minute), f.now, Admission{Owner: owner, DefaultLimit: limit})
+	return f.db.AdmitVersion(f.ctx, site, ver, Content{Files: files}, f.now.Add(time.Minute), f.now, Admission{Owner: owner, DefaultLimit: limit})
 }
 
 func (f quotaFixture) quota(t *testing.T, o domain.ProjectOwner, def *int64) domain.Quota {

@@ -27,6 +27,7 @@ var migrations = []migration{
 	{51, "thumbnail attempts", addThumbAttempts},
 	{60, "search walk index", addSearchIndex},
 	{70, "site data flag", addSiteData},
+	{80, "version title and digest", addVersionSummary},
 }
 
 // migrate applies the steps the DB lacks. It refuses a DB that records a
@@ -197,6 +198,16 @@ CREATE TABLE version_files (
 // existing site starts off.
 func addSiteData(tx *sql.Tx) error {
 	_, err := tx.Exec(`ALTER TABLE sites ADD COLUMN data INTEGER NOT NULL DEFAULT 0 CHECK (data IN (0, 1))`)
+	return err
+}
+
+// addVersionSummary adds each version's page title and content digest
+// (admin-ui PLAN). Existing rows keep them empty until the backfill reads their files.
+func addVersionSummary(tx *sql.Tx) error {
+	_, err := tx.Exec(`
+ALTER TABLE versions ADD COLUMN title TEXT NOT NULL DEFAULT '';
+ALTER TABLE versions ADD COLUMN digest TEXT NOT NULL DEFAULT '';
+`)
 	return err
 }
 

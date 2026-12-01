@@ -48,7 +48,7 @@ type Admission struct {
 // its state, since a row stays until its files are deleted, plus a.DataBytes.
 // While any version lacks its inventory, nothing is enforced (V15). A refusal
 // is a *domain.QuotaError.
-func (m *DB) AdmitVersion(ctx context.Context, site domain.SiteID, ver domain.VersionID, files []domain.VersionFile, leaseUntil, now time.Time, a Admission) error {
+func (m *DB) AdmitVersion(ctx context.Context, site domain.SiteID, ver domain.VersionID, c Content, leaseUntil, now time.Time, a Admission) error {
 	tx, err := m.sql.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -73,7 +73,7 @@ func (m *DB) AdmitVersion(ctx context.Context, site domain.SiteID, ver domain.Ve
 		if usage != nil {
 			*usage += a.DataBytes
 		}
-		if add := sumSizes(files); usage != nil && *usage+add > *limit {
+		if add := sumSizes(c.Files); usage != nil && *usage+add > *limit {
 			pending, err := inventoryPending(ctx, tx)
 			if err != nil {
 				return err
@@ -83,7 +83,7 @@ func (m *DB) AdmitVersion(ctx context.Context, site domain.SiteID, ver domain.Ve
 			}
 		}
 	}
-	if err := beginVersion(ctx, tx, site, ver, files, leaseUntil, now); err != nil {
+	if err := beginVersion(ctx, tx, site, ver, c, leaseUntil, now); err != nil {
 		return err
 	}
 	return tx.Commit()

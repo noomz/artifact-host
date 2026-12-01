@@ -26,6 +26,15 @@ type Version struct {
 	StateAt    time.Time
 }
 
+// Content is what a version holds: its files, the <title> of its index.html,
+// and a digest over every file's path and bytes. An empty Digest means not
+// computed yet.
+type Content struct {
+	Files  []domain.VersionFile
+	Title  string
+	Digest string
+}
+
 type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
@@ -46,30 +55,29 @@ func moveVersion(ctx context.Context, q execer, id domain.VersionID, from, to do
 	return n == 1, err
 }
 
-// BeginVersion is AdmitVersion with no default quota: only a limit set for
-// the site's owner refuses it.
+// BeginVersion is AdmitVersion with no default quota and no title or digest:
+// only a limit set for the site's owner refuses it.
 func (m *DB) BeginVersion(ctx context.Context, site domain.SiteID, ver domain.VersionID, files []domain.VersionFile, leaseUntil, now time.Time) error {
 	owner, err := m.SiteOwner(ctx, site)
 	if err != nil {
 		return err
 	}
-	return m.AdmitVersion(ctx, site, ver, files, leaseUntil, now, Admission{Owner: owner})
+	return m.AdmitVersion(ctx, site, ver, Content{Files: files}, leaseUntil, now, Admission{Owner: owner})
 }
 
 // beginVersion inserts an uploading version with the site's next seq, its
-// file inventory and byte count, and a lease until leaseUntil.
-func beginVersion(ctx context.Context, tx *sql.Tx, site domain.SiteID, ver domain.VersionID, files []domain.VersionFile, leaseUntil, now time.Time) error {
+// file inventory, byte count, title and digest, and a lease until leaseUntil.
+func beginVersion(ctx context.Context, tx *sql.Tx, site domain.SiteID, ver domain.VersionID, c Content, leaseUntil, now time.Time) error {
 	var seq int64
 	if err := tx.QueryRowContext(ctx, `INSERT INTO version_seq (site_id, last) VALUES (?, 1)
 ON CONFLICT (site_id) DO UPDATE SET last = last + 1 RETURNING last`, site).Scan(&seq); err != nil {
 		return err
 	}
-	bytes := sumSizes(files)
-	if _, err := tx.ExecContext(ctx, `INSERT INTO versions (id, site_id, seq, state, lease_until, bytes, created_at, state_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, ver, site, seq, domain.VersionUploading, leaseUntil.Unix(), bytes, now.Unix(), now.Unix()); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO versions (id, site_id, seq, state, lease_until, bytes, created_at, state_at, title, digest)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, ver, site, seq, domain.VersionUploading, leaseUntil.Unix(), sumSizes(c.Files), now.Unix(), now.Unix(), c.Title, c.Digest); err != nil {
 		return err
 	}
-	return insertFiles(ctx, tx, ver, files)
+	return insertFiles(ctx, tx, ver, c.Files)
 }
 
 func insertFiles(ctx context.Context, tx *sql.Tx, ver domain.VersionID, files []domain.VersionFile) error {
@@ -298,6 +306,19 @@ func (m *DB) RecordInventory(ctx context.Context, ver domain.VersionID, files []
 		return err
 	}
 	return tx.Commit()
+}
+
+// PendingSummary lists committed versions whose title and digest are not
+// recorded.
+func (m *DB) PendingSummary(ctx context.Context) ([]Version, error) {
+	return m.versions(ctx, `state = ? AND digest = '' ORDER BY site_id, seq`, domain.VersionCommitted)
+}
+
+// RecordSummary sets a committed version's title and digest. It does nothing
+// to a version that has a digest already.
+func (m *DB) RecordSummary(ctx context.Context, ver domain.VersionID, title, digest string) error {
+	_, err := m.sql.ExecContext(ctx, `UPDATE versions SET title = ?, digest = ? WHERE id = ? AND state = ? AND digest = ''`, title, digest, ver, domain.VersionCommitted)
+	return err
 }
 
 // InventoryStatus counts versions with and without a recorded inventory.
