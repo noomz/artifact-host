@@ -32,7 +32,10 @@ const (
 		"object-src 'none'; " +
 		"frame-ancestors 'none'"
 
-	serverPageCSP = "default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+	// style-src 'unsafe-inline' lets the login and link pages carry their own
+	// styling. The pages hold no user-supplied markup, so an inline stylesheet
+	// cannot be injected.
+	serverPageCSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 )
 
 var (

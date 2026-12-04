@@ -1,12 +1,67 @@
 <!doctype html>
+<html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Open shared page</title>
-<main>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0e0f11; --panel: #16181b; --line: #262a2f;
+    --text: #e8eaed; --dim: #9aa1a9; --faint: #6b727a;
+    --warn: #f59e0b;
+    --btn: #7aa2ff; --on-btn: #0b1020;
+    --glow: rgba(245,158,11,.08);
+    --shadow: 0 12px 40px rgba(0,0,0,.45);
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      color-scheme: light;
+      --bg: #f4f5f8; --panel: #ffffff; --line: #e3e6eb;
+      --text: #1b1e23; --dim: #5a616b; --faint: #888f99;
+      --warn: #d97706;
+      --btn: #3b62d9; --on-btn: #ffffff;
+      --glow: rgba(180,83,9,.06);
+      --shadow: 0 12px 36px rgba(27,30,35,.12);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; min-height: 100dvh;
+    display: grid; place-items: center; padding: 24px;
+    font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif;
+    background: radial-gradient(720px 320px at 50% -8%, var(--glow), transparent 70%), var(--bg);
+    color: var(--text);
+  }
+  .card {
+    width: 100%; max-width: 400px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+    padding: 28px; box-shadow: var(--shadow);
+  }
+  .mark {
+    width: 40px; height: 40px; border-radius: 10px; margin-bottom: 16px;
+    background: linear-gradient(135deg, var(--warn), #fbbf24);
+    display: grid; place-items: center;
+  }
+  .mark svg { width: 20px; height: 20px; stroke: #201503; }
+  h1 { margin: 0 0 8px; font-size: 18px; font-weight: 650; letter-spacing: -0.01em; }
+  .sub { margin: 0 0 20px; color: var(--dim); font-size: 13px; }
+  button {
+    width: 100%; padding: 10px; border: 0; border-radius: 8px;
+    background: var(--btn); color: var(--on-btn); font: inherit; font-weight: 600; cursor: pointer;
+  }
+  button:hover { filter: brightness(1.07); }
+  button:focus-visible { outline: 2px solid var(--btn); outline-offset: 2px; }
+  .foot { margin: 18px 0 0; text-align: center; font-size: 12px; color: var(--faint); }
+</style>
+<main class="card">
+  <div class="mark" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+  </div>
   <h1>Open shared page</h1>
-  <p>Someone shared a private page with you. Anyone who has this link can open the page. Do not enter a password or other personal details unless you trust the person who sent it.</p>
+  <p class="sub">Someone shared a private page with you. Anyone who has this link can open the page. Do not enter a password or other personal details unless you trust the person who sent it.</p>
   <form method="post">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <button type="submit">Continue</button>
   </form>
+  <p class="foot">artifact-host</p>
 </main>
