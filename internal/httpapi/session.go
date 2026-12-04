@@ -269,12 +269,11 @@ func ParseTrustedProxies(raw string) ([]netip.Prefix, error) {
 // appended. Any other peer, such as the renderer on the internal network,
 // could write that header itself, so it counts as its own address.
 func (s *Server) clientIP(r *http.Request) string {
-	ap, err := netip.ParseAddrPort(r.RemoteAddr)
+	peer, err := peerAddr(r)
 	if err != nil {
 		return r.RemoteAddr
 	}
-	peer := ap.Addr().Unmap()
-	if !slices.ContainsFunc(s.TrustedProxies, func(p netip.Prefix) bool { return p.Contains(peer) }) {
+	if !s.trustedPeer(peer) {
 		return peer.String()
 	}
 	xff := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
@@ -282,4 +281,19 @@ func (s *Server) clientIP(r *http.Request) string {
 		return ip.Unmap().String()
 	}
 	return peer.String()
+}
+
+// peerAddr is the address the connection came from, IPv4-in-IPv6 unmapped.
+func peerAddr(r *http.Request) (netip.Addr, error) {
+	ap, err := netip.ParseAddrPort(r.RemoteAddr)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	return ap.Addr().Unmap(), nil
+}
+
+// trustedPeer reports whether the connecting address is the reverse proxy this
+// process believes. It is the only peer whose forwarded headers count.
+func (s *Server) trustedPeer(peer netip.Addr) bool {
+	return slices.ContainsFunc(s.TrustedProxies, func(p netip.Prefix) bool { return p.Contains(peer) })
 }

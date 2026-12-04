@@ -571,11 +571,17 @@ func markSameContent(views []siteView) dashStats {
 }
 
 func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
-	if s.sessionOK(r) || s.adminOK(r) {
+	if s.adminPageOK(r) {
 		return true
 	}
 	http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
 	return false
+}
+
+// adminPageOK admits /admin: the session cookie, or the admin token as a bearer.
+// Basic is refused here because /admin never sends a challenge for it.
+func (s *Server) adminPageOK(r *http.Request) bool {
+	return s.sessionOK(r) || (hasBearer(r) && s.adminOK(r))
 }
 
 func (s *Server) adminErr(w http.ResponseWriter, r *http.Request, code string) {
@@ -609,11 +615,15 @@ func (s *Server) sessionCookie(r *http.Request, val string, maxAge int) *http.Co
 	}
 }
 
+// forwardedHTTPS reports whether the browser's link is TLS. X-Forwarded-Proto
+// wins when present, because dropUntrustedScheme lets it through only from the
+// trusted proxy, and that proxy knows the browser's side even when its own link
+// to this process is TLS. Without the header the connection decides.
 func forwardedHTTPS(r *http.Request) bool {
-	if r.TLS != nil {
-		return true
+	if xfp := r.Header.Get("X-Forwarded-Proto"); xfp != "" {
+		return strings.EqualFold(xfp, "https")
 	}
-	return strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	return r.TLS != nil
 }
 
 // adminSitePath names the project and folders above site, top first. A site

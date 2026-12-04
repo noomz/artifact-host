@@ -10,3 +10,4 @@ data/
 deploy/.env
 
 SECURITY-REVIEW.md
+.claude/

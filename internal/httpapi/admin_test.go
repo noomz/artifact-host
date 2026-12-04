@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
@@ -534,6 +535,9 @@ func cookieNamed(t *testing.T, res *http.Response, name string) *http.Cookie {
 
 func TestAdminCookiesOverHTTPS(t *testing.T) {
 	s, _, admin := testServer(t)
+	// httptest peers come from 192.0.2.1; trust it as the TLS proxy, since
+	// X-Forwarded-Proto from any other peer is dropped.
+	s.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("192.0.2.1/32")}
 	h := s.Handler()
 	const origin = "https://artifacts.test"
 	do := func(method, path, body string, cookies ...*http.Cookie) *http.Response {

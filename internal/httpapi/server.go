@@ -2,11 +2,14 @@ package httpapi
 
 import (
 	"archive/tar"
+	"bufio"
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -99,17 +102,91 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /s/{id}", s.serve)
 	mux.HandleFunc("GET /s/{id}/{path...}", s.serve)
 	s.mountAdmin(mux)
+	admin := s.challengeBasic(mux)
 	if s.ContentDomain == "" {
-		return mux
+		return s.dropUntrustedScheme(admin)
 	}
 	content := s.contentHandler()
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return s.dropUntrustedScheme(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := contentLabel(r.Host, s.ContentDomain); ok {
 			content.ServeHTTP(w, r)
 			return
 		}
-		mux.ServeHTTP(w, r)
+		admin.ServeHTTP(w, r)
+	}))
+}
+
+// dropUntrustedScheme removes X-Forwarded-Proto unless the peer is in
+// TrustedProxies. Only that proxy knows the browser's link, so after this every
+// scheme check (cookie Secure and __Host-, CSRF origin, Basic challenge) reads
+// one rule in forwardedHTTPS.
+func (s *Server) dropUntrustedScheme(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if peer, err := peerAddr(r); err != nil || !s.trustedPeer(peer) {
+			r.Header.Del("X-Forwarded-Proto")
+		}
+		next.ServeHTTP(w, r)
 	})
+}
+
+// basicRealm is the realm in the Basic challenge. It names the site so a browser
+// prompt says what it is asking for.
+const basicRealm = `Basic realm="artifact-host"`
+
+// challengeBasic answers a 401 on a read under /v1 or /s/ with a Basic challenge,
+// so a browser prompts for the token and curl -u works. It stays off writes, where
+// Basic is not a credential, off the content host, where a viewer who is not signed
+// in gets the site's own password or share-link form instead of a prompt, and off a
+// request that is not on TLS, where the prompt would ask a person to put on the
+// wire, in base64, the same secret a bearer write signs with. Accepting Basic on a
+// plaintext link is left alone: that is a script's own choice about its own link.
+func (s *Server) challengeBasic(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !forwardedHTTPS(r) ||
+			(r.Method != http.MethodGet && r.Method != http.MethodHead) ||
+			(!strings.HasPrefix(r.URL.Path, "/v1/") && !strings.HasPrefix(r.URL.Path, "/s/")) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(&basicChallengeWriter{ResponseWriter: w}, r)
+	})
+}
+
+type basicChallengeWriter struct{ http.ResponseWriter }
+
+func (w *basicChallengeWriter) WriteHeader(code int) {
+	if code == http.StatusUnauthorized && w.Header().Get("WWW-Authenticate") == "" {
+		w.Header().Set("WWW-Authenticate", basicRealm)
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+// Unwrap keeps http.ResponseController working through the wrapper, so a handler
+// that sets a write deadline or flushes still reaches the real writer.
+func (w *basicChallengeWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// Flush, Hijack, and ReadFrom keep the interfaces the real writer had. Content
+// bodies are streamed, and io.Copy only takes a sendfile fast path when the
+// destination implements io.ReaderFrom, which a plain embedded interface loses.
+func (w *basicChallengeWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (w *basicChallengeWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	h, ok := w.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, &net.OpError{Op: "hijack", Err: errors.New("wrapped writer is not an http.Hijacker")}
+	}
+	return h.Hijack()
+}
+
+func (w *basicChallengeWriter) ReadFrom(src io.Reader) (int64, error) {
+	if rf, ok := w.ResponseWriter.(io.ReaderFrom); ok {
+		return rf.ReadFrom(src)
+	}
+	return io.Copy(w.ResponseWriter, src)
 }
 
 func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
@@ -358,13 +435,14 @@ func (s *Server) patchSite(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
-	actor, err := s.optionalPrincipal(r)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
 	p := r.PathValue("path")
-	if actor == nil && s.ContentDomain != "" {
+	// An explicit bearer stays on /s/, as the README states. Every other request
+	// is routed as an anonymous viewer would be, so a browser that cached Basic
+	// credentials under /s/, live or revoked, still reaches its content host, and
+	// no page of a public or granted site runs on the admin hostname. The route is
+	// decided before the credential is checked, so a stale token cannot turn a
+	// public page or a grant form into a prompt for an account token.
+	if s.ContentDomain != "" && !hasBearer(r) {
 		id := domain.SiteID(r.PathValue("id"))
 		moved, err := s.onContentHost(r, id)
 		if err != nil {
@@ -385,6 +463,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	actor, err := s.optionalPrincipal(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	body, ctype, err := s.Host.Open(r.Context(), actor, domain.SiteID(r.PathValue("id")), p)
 	if err != nil {
 		writeErr(w, err)
@@ -396,6 +479,17 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "sandbox allow-scripts allow-forms allow-popups allow-modals")
+	if _, kind := credential(r); kind != credNone {
+		// A cached Basic credential outlives the token it was made from, and a
+		// token can be rotated or a team membership removed while the tab stays
+		// open, so a body served to an identified reader must not sit in that
+		// browser's cache and be shown again without a fresh access check.
+		w.Header().Set("Cache-Control", "no-store")
+		// Nor may another site pull such a body into its own origin as a
+		// subresource, which is what an identified reader's files are not for. An
+		// anonymous public read keeps its embeddability.
+		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+	}
 	_, _ = io.Copy(w, body)
 }
 
@@ -416,12 +510,16 @@ func (s *Server) onContentHost(r *http.Request, id domain.SiteID) (bool, error) 
 	return s.Host.Meta.HasActiveGrant(r.Context(), id, time.Now())
 }
 
+// adminOK reports the admin token. It takes a bearer token, or the password
+// field of Basic on a read, so a 401 that carries a Basic challenge is always
+// answerable. csrfProtect reaches it only on POST routes, where credential
+// refuses Basic, so Basic never takes the CSRF shortcut.
 func (s *Server) adminOK(r *http.Request) bool {
 	if s.Admin == "" {
 		return false
 	}
-	got, ok := bearer(r)
-	if !ok {
+	got, kind := credential(r)
+	if kind == credNone {
 		return false
 	}
 	if len(got) != len(s.Admin) {
@@ -442,23 +540,77 @@ func (s *Server) principal(r *http.Request) (domain.Principal, error) {
 }
 
 func (s *Server) optionalPrincipal(r *http.Request) (*domain.Principal, error) {
-	raw, ok := bearer(r)
-	if !ok {
+	raw, kind := credential(r)
+	if kind == credNone {
 		return nil, nil
 	}
+	p, err := s.principalByToken(r.Context(), raw)
+	if err != nil {
+		// A browser resends a cached Basic credential on its own, long after the
+		// token behind it was rotated. On a read that must not cost it access an
+		// anonymous viewer would have, so a Basic token that resolves to nobody is
+		// read as anonymous. A bearer token is a deliberate act, so its failure
+		// stands as a failure.
+		if kind == credBasic && errors.Is(err, domain.ErrUnauthorized) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return p, nil
+}
+
+// principalByToken resolves an account token: the admin token first, then a user
+// by token hash.
+func (s *Server) principalByToken(ctx context.Context, raw string) (*domain.Principal, error) {
 	if s.Admin != "" && len(raw) == len(s.Admin) && subtle.ConstantTimeCompare([]byte(raw), []byte(s.Admin)) == 1 {
 		return &domain.Principal{Admin: true}, nil
 	}
 	sum := sha256.Sum256([]byte(raw))
-	u, err := s.Host.Meta.UserByTokenHash(r.Context(), sum[:])
+	u, err := s.Host.Meta.UserByTokenHash(ctx, sum[:])
 	if err != nil {
 		return nil, err
 	}
-	teams, err := s.Host.Meta.TeamsForUser(r.Context(), u.ID)
+	teams, err := s.Host.Meta.TeamsForUser(ctx, u.ID)
 	if err != nil {
 		return nil, err
 	}
 	return &domain.Principal{User: u.ID, Teams: teams}, nil
+}
+
+// credential is the request's account token and where it came from: the bearer
+// token, or the password field of HTTP Basic when the method is a read. Basic is
+// never a credential for a write, so the premise of csrfProtect stays true: no
+// credential the harness resends automatically can change state. The username is
+// not checked, since the token alone is the secret.
+func credential(r *http.Request) (string, credKind) {
+	if t, ok := bearer(r); ok {
+		return t, credBearer
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return "", credNone
+	}
+	_, pass, ok := r.BasicAuth()
+	if !ok || pass == "" {
+		return "", credNone
+	}
+	return pass, credBasic
+}
+
+// credKind tells a bearer token, which a client sends on purpose, apart from
+// Basic credentials a browser keeps resending by itself.
+type credKind int
+
+const (
+	credNone credKind = iota
+	credBearer
+	credBasic
+)
+
+// hasBearer marks a request carrying a bearer token, the one credential that
+// keeps a read on the admin host instead of the site's content host.
+func hasBearer(r *http.Request) bool {
+	_, ok := bearer(r)
+	return ok
 }
 
 func bearer(r *http.Request) (string, bool) {

@@ -24,7 +24,7 @@ func (s *Server) siteThumbnail(w http.ResponseWriter, r *http.Request) {
 // site list in /admin.
 func (s *Server) adminThumbnail(w http.ResponseWriter, r *http.Request) {
 	thumbHeaders(w)
-	if !s.sessionOK(r) && !s.adminOK(r) {
+	if !s.adminPageOK(r) {
 		writeErr(w, domain.ErrUnauthorized)
 		return
 	}
