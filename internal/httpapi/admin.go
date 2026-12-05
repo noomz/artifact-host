@@ -615,15 +615,11 @@ func (s *Server) sessionCookie(r *http.Request, val string, maxAge int) *http.Co
 	}
 }
 
-// forwardedHTTPS reports whether the browser's link is TLS. X-Forwarded-Proto
-// wins when present, because dropUntrustedScheme lets it through only from the
-// trusted proxy, and that proxy knows the browser's side even when its own link
-// to this process is TLS. Without the header the connection decides.
 func forwardedHTTPS(r *http.Request) bool {
-	if xfp := r.Header.Get("X-Forwarded-Proto"); xfp != "" {
-		return strings.EqualFold(xfp, "https")
+	if r.TLS != nil {
+		return true
 	}
-	return r.TLS != nil
+	return strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
 // adminSitePath names the project and folders above site, top first. A site

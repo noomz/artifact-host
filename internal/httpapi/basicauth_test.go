@@ -1,10 +1,8 @@
 package httpapi
 
 import (
-	"crypto/tls"
 	"encoding/base64"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -201,47 +199,6 @@ func TestAdminRejectsBasic(t *testing.T) {
 	w = f.do(contentReq{host: "artifacts.test", path: thumb, headers: map[string]string{"Authorization": "Bearer admintok"}})
 	if w.Code == http.StatusUnauthorized {
 		t.Errorf("GET %s with bearer admin: 401, want a non-auth answer", thumb)
-	}
-}
-
-// Cookies follow the same scheme rule as the challenge: the trusted proxy's
-// X-Forwarded-Proto, else the connection. A stranger's header is dropped, so it
-// can neither set nor clear the Secure flag and the __Host- prefix.
-func TestCookieSchemeFromTrustedProxy(t *testing.T) {
-	f := newContentFixture(t)
-	rows := []struct {
-		name       string
-		addr, xfp  string
-		tlsLink    bool
-		wantSecure bool
-	}{
-		{"stranger claims https", "198.51.100.7:5555", "https", false, false},
-		{"stranger claims http on TLS", "198.51.100.7:5555", "http", true, true},
-		{"trusted proxy says https", "192.0.2.1:5555", "https", false, true},
-		{"trusted proxy says the browser's link is http", "192.0.2.1:5555", "http", true, false},
-		{"trusted proxy says nothing, link is TLS", "192.0.2.1:5555", "", true, true},
-	}
-	for _, tc := range rows {
-		r := httptest.NewRequest(http.MethodGet, "http://artifacts.test/admin/login", nil)
-		if tc.xfp != "" {
-			r.Header.Set("X-Forwarded-Proto", tc.xfp)
-		}
-		if tc.tlsLink {
-			r.TLS = &tls.ConnectionState{}
-		}
-		r.RemoteAddr = tc.addr
-		w := httptest.NewRecorder()
-		f.handler.ServeHTTP(w, r)
-		cookies := w.Result().Cookies()
-		if len(cookies) == 0 {
-			t.Fatalf("%s: GET /admin/login set no cookie", tc.name)
-		}
-		for _, c := range cookies {
-			prefixed := strings.HasPrefix(c.Name, "__Host-")
-			if c.Secure != tc.wantSecure || prefixed != tc.wantSecure {
-				t.Errorf("%s: cookie %s Secure=%v, want Secure and __Host- %v", tc.name, c.Name, c.Secure, tc.wantSecure)
-			}
-		}
 	}
 }
 

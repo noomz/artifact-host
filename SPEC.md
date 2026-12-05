@@ -33,7 +33,7 @@ Let users name, find, and filter their artifacts.
 - V8: Tests cover migration, owner isolation, filter behavior, naming, and backwards-compatible republish.
 - V9: HTTP Basic = bearer token in another header, reads only (`GET`/`HEAD`). Password field = token, username ignored. Never writes, never `/admin`. Server never sends `WWW-Authenticate`.
 - V10: Valid Basic reads exactly like bearer, incl. staying on `/s/`; bad Basic = 401 like bad bearer. `/s/` read whose token resolves to an account sends `Cache-Control: no-store`.
-- V11: `X-Forwarded-Proto` counts only from `ARTIFACT_HOST_TRUSTED_PROXIES`. Else connection TLS decides cookie `Secure`/`__Host-`, CSRF origin.
+- V11: retired 2026-12-05. Trusted-proxy scheme rule reverted: cookie `Secure`/`__Host-` + CSRF origin read `X-Forwarded-Proto` as before 9779040 (any `https` claim only tightens).
 
 ## §T
 
@@ -47,7 +47,7 @@ Let users name, find, and filter their artifacts.
 | T4 | x | Add authenticated owned-and-team list API and filters with isolation tests | V3,V4,V8,I.list |
 | T5 | x | Add CLI naming and listing, admin display, and user documentation | V1,V4,V5,V6,V8,I.publish,I.list,I.admin |
 | T6 | x | Run full Go tests and exercise publish, list, filters, and republish against real service | V2,V3,V4,V5,V8 |
-| T7 | x | Basic read auth (bearer in another header, no challenge), `/admin` refuses Basic, trusted-proxy scheme rule; `internal/httpapi/basicauth_test.go` + `scripts/basic-live.sh` | V9,V10,V11 |
+| T7 | x | Basic read auth (bearer in another header, no challenge), `/admin` refuses Basic; `internal/httpapi/basicauth_test.go` + `scripts/basic-live.sh` | V9,V10 |
 
 ## §B
 

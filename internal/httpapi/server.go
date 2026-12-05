@@ -100,28 +100,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /s/{id}/{path...}", s.serve)
 	s.mountAdmin(mux)
 	if s.ContentDomain == "" {
-		return s.dropUntrustedScheme(mux)
+		return mux
 	}
 	content := s.contentHandler()
-	return s.dropUntrustedScheme(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := contentLabel(r.Host, s.ContentDomain); ok {
 			content.ServeHTTP(w, r)
 			return
 		}
 		mux.ServeHTTP(w, r)
-	}))
-}
-
-// dropUntrustedScheme removes X-Forwarded-Proto unless the peer is in
-// TrustedProxies. Only that proxy knows the browser's link, so after this every
-// scheme check (cookie Secure and __Host-, CSRF origin) reads one rule in
-// forwardedHTTPS.
-func (s *Server) dropUntrustedScheme(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if peer, err := peerAddr(r); err != nil || !s.trustedPeer(peer) {
-			r.Header.Del("X-Forwarded-Proto")
-		}
-		next.ServeHTTP(w, r)
 	})
 }
 

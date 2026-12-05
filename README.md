@@ -233,7 +233,7 @@ The `thumbnails` setting is `on`, `off`, or `inherit` on any project, folder, or
 | `ARTIFACT_HOST_PRUNE` | `on` deletes versions past `KEEP_VERSIONS`. Default `off`. |
 | `ARTIFACT_HOST_RENDERER_URL` | Chromium DevTools URL of the renderer sidecar, like `http://renderer:9222`. Empty turns thumbnails off. |
 | `ARTIFACT_HOST_DATA_SQLITE` | Path of the site data DB. Default `site-data.db` beside the main DB (`--sqlite`). |
-| `ARTIFACT_HOST_TRUSTED_PROXIES` | CIDRs or IPs whose `X-Forwarded-For` and `X-Forwarded-Proto` are read. Empty ignores both, and the connection alone decides HTTPS. Behind a TLS proxy, list the proxy. Otherwise cookies lose `Secure` and the `__Host-` prefix, existing sessions are not found, and login and password forms answer 403 (the expected origin is `http://`). A bad entry stops `serve` with exit 2. |
+| `ARTIFACT_HOST_TRUSTED_PROXIES` | CIDRs or IPs whose `X-Forwarded-For` is read. Empty ignores the header. A bad entry stops `serve` with exit 2. |
 
 ## API
 
