@@ -579,7 +579,7 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
 }
 
 // adminPageOK admits /admin: the session cookie, or the admin token as a bearer.
-// Basic is refused here because /admin never sends a challenge for it.
+// Basic is refused here: /admin is a browser page, and Basic is for scripts.
 func (s *Server) adminPageOK(r *http.Request) bool {
 	return s.sessionOK(r) || (hasBearer(r) && s.adminOK(r))
 }

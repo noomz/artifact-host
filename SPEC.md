@@ -31,9 +31,9 @@ Let users name, find, and filter their artifacts.
 - V6: Existing clients may publish without a name. Trim leading and trailing whitespace. Allow Unicode and duplicate names, up to 200 Unicode characters after trimming. Empty or whitespace-only means unnamed.
 - V7: OpenDesign evaluation cites primary sources and states unverified assumptions. Do not equate Apache license with zero model, infrastructure, or third-party costs.
 - V8: Tests cover migration, owner isolation, filter behavior, naming, and backwards-compatible republish.
-- V9: HTTP Basic = read credential only (`GET`/`HEAD`, `/v1/` + `/s/`). Password field = account token, username ignored. Never authenticates a write or `/admin`. Challenge (`WWW-Authenticate: Basic`) only when browser link is HTTPS.
-- V10: `/s/` route decided before credential. Only bearer keeps a read on admin host. Basic token matching no account = anonymous; bad bearer = 401. Credentialed `/s/` read sends `Cache-Control: no-store` + `Cross-Origin-Resource-Policy: same-origin`.
-- V11: `X-Forwarded-Proto` counts only from `ARTIFACT_HOST_TRUSTED_PROXIES`. Else connection TLS decides cookie `Secure`/`__Host-`, CSRF origin, Basic challenge.
+- V9: HTTP Basic = bearer token in another header, reads only (`GET`/`HEAD`). Password field = token, username ignored. Never writes, never `/admin`. Server never sends `WWW-Authenticate`.
+- V10: Valid Basic reads exactly like bearer, incl. staying on `/s/`; bad Basic = 401 like bad bearer. `/s/` read whose token resolves to an account sends `Cache-Control: no-store`.
+- V11: `X-Forwarded-Proto` counts only from `ARTIFACT_HOST_TRUSTED_PROXIES`. Else connection TLS decides cookie `Secure`/`__Host-`, CSRF origin.
 
 ## §T
 
@@ -47,9 +47,11 @@ Let users name, find, and filter their artifacts.
 | T4 | x | Add authenticated owned-and-team list API and filters with isolation tests | V3,V4,V8,I.list |
 | T5 | x | Add CLI naming and listing, admin display, and user documentation | V1,V4,V5,V6,V8,I.publish,I.list,I.admin |
 | T6 | x | Run full Go tests and exercise publish, list, filters, and republish against real service | V2,V3,V4,V5,V8 |
-| T7 | x | Basic read auth, `/admin` refuses Basic, trusted-proxy scheme rule; `internal/httpapi/basicauth_test.go` + `scripts/basic-live.sh` | V9,V10,V11 |
+| T7 | x | Basic read auth (bearer in another header, no challenge), `/admin` refuses Basic, trusted-proxy scheme rule; `internal/httpapi/basicauth_test.go` + `scripts/basic-live.sh` | V9,V10,V11 |
 
 ## §B
 
 | id | date | cause | fix |
 |---|---|---|---|
+| B1 | 2026-12-04 | CORP same-origin on token reads blocked sandboxed `/s/` page own CSS/JS (opaque origin) | browser Basic dropped: no challenge, no CORP; V9 |
+| B2 | 2026-12-04 | stale Basic read as anonymous still got no-store+CORP (keyed on credential sent, not resolved) | stale-degrade removed, no-store keyed on resolved actor; V10 |

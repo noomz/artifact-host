@@ -7,7 +7,7 @@ description: Publish a static HTML site to self-hosted artifact-host. Use when t
 
 ## Done when
 
-The user has a URL. In a browser, a public site's URL opens the page on its own host `https://SITE_ID.u.artifacts.noomz.space/` (the `/s/` URL answers 302 there; use `curl -L`). Owner/team URLs return 401 without the token. Send it as `Authorization: Bearer $ARTIFACT_HOST_TOKEN`, or as the **password** of HTTP Basic: `curl -u anything:$ARTIFACT_HOST_TOKEN URL` (any username). Over HTTPS a browser asks for it; paste the token into the password field. Basic only reads; publish and every other write need the bearer header.
+The user has a URL. In a browser, a public site's URL opens the page on its own host `https://SITE_ID.u.artifacts.noomz.space/` (the `/s/` URL answers 302 there; use `curl -L`). Owner/team URLs return 401 without the token. Send it as `Authorization: Bearer $ARTIFACT_HOST_TOKEN`, or as the **password** of HTTP Basic: `curl -u anything:$ARTIFACT_HOST_TOKEN URL` (any username). Basic only reads, and no browser prompts for it; publish and every other write need the bearer header.
 
 ## Steps
 
