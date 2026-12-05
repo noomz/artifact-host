@@ -38,6 +38,7 @@ func TestBasicReadsProtectedPage(t *testing.T) {
 		{"owner token", basic("ada", f.token), http.StatusOK},
 		{"admin token", basic("admin", "admintok"), http.StatusOK},
 		{"any username", basic("", f.token), http.StatusOK},
+		{"padded token, trimmed like bearer", basic("ada", " "+f.token+" "), http.StatusOK},
 		{"wrong token", basic("ada", "nope-token"), http.StatusUnauthorized},
 		{"bearer still works", "Bearer " + f.token, http.StatusOK},
 	} {
@@ -136,13 +137,14 @@ func TestBasicReadsAPIButNotWrites(t *testing.T) {
 		{http.MethodPut, "/v1/sites/" + string(site) + "/password"},
 		{http.MethodDelete, "/v1/sites/" + string(site)},
 	} {
-		bearer := f.do(contentReq{method: tc.method, host: "artifacts.test", path: tc.path, headers: map[string]string{"Authorization": "Bearer admintok"}})
-		if bearer.Code == http.StatusUnauthorized {
-			t.Errorf("%s %s as bearer: 401, want a non-auth failure", tc.method, tc.path)
-		}
+		// Basic first, while the site still exists; then the bearer control.
 		w := f.do(contentReq{method: tc.method, host: "artifacts.test", path: tc.path, headers: https(basic("admin", "admintok"))})
 		if w.Code != http.StatusUnauthorized {
 			t.Errorf("%s %s with Basic: %d, want 401", tc.method, tc.path, w.Code)
+		}
+		bearer := f.do(contentReq{method: tc.method, host: "artifacts.test", path: tc.path, headers: map[string]string{"Authorization": "Bearer admintok"}})
+		if bearer.Code == http.StatusUnauthorized {
+			t.Errorf("%s %s as bearer: 401, want a non-auth failure", tc.method, tc.path)
 		}
 	}
 }
@@ -217,6 +219,14 @@ func TestCredentialedReadIsNoStore(t *testing.T) {
 		{"anonymous public", string(public), "", ""},
 	} {
 		q := contentReq{host: "artifacts.test", path: "/s/" + tc.site + "/"}
+		if tc.name == "Basic" {
+			// A token read of a missing file is not cacheable either: the file
+			// can be published later.
+			miss := f.do(contentReq{host: "artifacts.test", path: "/s/" + tc.site + "/missing.css", headers: map[string]string{"Authorization": tc.auth}})
+			if miss.Code != http.StatusNotFound || miss.Header().Get("Cache-Control") != "no-store" {
+				t.Errorf("missing file with Basic: %d Cache-Control %q, want 404 no-store", miss.Code, miss.Header().Get("Cache-Control"))
+			}
+		}
 		if tc.auth != "" {
 			q.headers = map[string]string{"Authorization": tc.auth}
 		}

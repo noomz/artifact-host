@@ -57,7 +57,7 @@ Data works only when all of these are true:
 
 - The site is `owner` or `team`, and no project or folder above it makes it public. A public site never serves data, even with data on.
 - The owner turned data on for the site. It is off by default.
-- The caller may view the page now. On the content host, that is a password or link session. On `/v1`, that is a bearer token of the owner or a team member. Access is checked on every request, so a password change or a link revoke ends data access on the next request.
+- The caller may view the page now. On the content host, that is a password or link session. On `/v1`, that is the account token of the owner or a team member (bearer, or Basic on reads). Access is checked on every request, so a password change or a link revoke ends data access on the next request.
 
 Viewers have no accounts. Everyone with the password reads and writes the same documents.
 

@@ -47,7 +47,7 @@ export ARTIFACT_HOST_ADMIN_TOKEN
 admin=$ARTIFACT_HOST_ADMIN_TOKEN
 # curl connects from 127.0.0.1, so its X-Forwarded-Proto stands in for the TLS proxy.
 ARTIFACT_HOST_TRUSTED_PROXIES=127.0.0.1/32 "$ah" serve --listen "127.0.0.1:$port" --base-url "$base" \
-	--sqlite "$work/ah.db" --content-domain "$zone" --s3-bucket artifacts \
+	--sqlite "$work/ah.db" --data-sqlite "$work/site-data.db" --content-domain "$zone" --s3-bucket artifacts \
 	--s3-endpoint "http://127.0.0.1:$minio_port" >>"$work/serve.log" 2>&1 &
 server_pid=$!
 i=0
@@ -71,8 +71,6 @@ failed=0
 # req METHOD PATH [curl args...]: prints the status; body and headers land in
 # $work/body and $work/head.
 # A curl failure prints curl-exit-N, so a cut-off response cannot pass on its status.
-# Every request comes from 127.0.0.1, a trusted peer: dropping an untrusted
-# X-Forwarded-Proto is covered by TestCookieSchemeFromTrustedProxy instead.
 req() {
 	method=$1 path=$2
 	shift 2

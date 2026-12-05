@@ -363,6 +363,12 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	if actor != nil {
+		// A token can be rotated or a team membership removed, and a missing
+		// file can be published later, so no answer to an identified reader,
+		// an error included, may be reused from a cache.
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	p := r.PathValue("path")
 	if actor == nil && s.ContentDomain != "" {
 		id := domain.SiteID(r.PathValue("id"))
@@ -396,12 +402,6 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "sandbox allow-scripts allow-forms allow-popups allow-modals")
-	if actor != nil {
-		// A token can be rotated or a team membership removed, so a body served
-		// to an identified reader must not be reused from a cache without a
-		// fresh access check.
-		w.Header().Set("Cache-Control", "no-store")
-	}
 	_, _ = io.Copy(w, body)
 }
 
@@ -483,6 +483,7 @@ func credential(r *http.Request) (string, bool) {
 		return "", false
 	}
 	_, pass, ok := r.BasicAuth()
+	pass = strings.TrimSpace(pass) // as bearer trims its token
 	if !ok || pass == "" {
 		return "", false
 	}

@@ -32,7 +32,7 @@ Let users name, find, and filter their artifacts.
 - V7: OpenDesign evaluation cites primary sources and states unverified assumptions. Do not equate Apache license with zero model, infrastructure, or third-party costs.
 - V8: Tests cover migration, owner isolation, filter behavior, naming, and backwards-compatible republish.
 - V9: HTTP Basic = bearer token in another header, reads only (`GET`/`HEAD`). Password field = token, username ignored. Never writes, never `/admin`. Server never sends `WWW-Authenticate`.
-- V10: Valid Basic reads exactly like bearer, incl. staying on `/s/`; bad Basic = 401 like bad bearer. `/s/` read whose token resolves to an account sends `Cache-Control: no-store`.
+- V10: Valid Basic reads exactly like bearer, incl. staying on `/s/`; bad or empty Basic behaves like bad or empty bearer. Basic password trimmed like bearer token. Every `/s/` answer to a token that resolves to an account, errors included, sends `Cache-Control: no-store`.
 - V11: retired 2026-12-05. Trusted-proxy scheme rule reverted: cookie `Secure`/`__Host-` + CSRF origin read `X-Forwarded-Proto` as before 9779040 (any `https` claim only tightens).
 
 ## §T
