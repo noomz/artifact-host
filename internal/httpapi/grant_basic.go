@@ -41,7 +41,16 @@ func (s *Server) basicGrant(r *http.Request, site domain.SiteID, pass string) (b
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return false, err
 	}
-	return s.sitePasses.once(ctx, s.sitePasses.id(site, current.ID, raw), func() (bool, error) {
+	// The key names this client too: a cache entry or a running check only
+	// ever answers the client that earned it through a limited argon2 check,
+	// so no client can test its guesses against another's warm cache.
+	//
+	// A client at the limit gets no cache hit and joins no running check, as
+	// the form refuses it even the right password: clients behind one IP share
+	// it, and a hit would otherwise tell such a client its guess is right.
+	keys := s.grantLimitKeys(r, site)
+	open := func(decide func()) bool { return s.grantLogins.whileOpen(keys, decide) }
+	return s.sitePasses.once(ctx, s.sitePasses.id(site, current.ID, s.clientIP(r), raw), open, func() (bool, error) {
 		return s.checkSitePassword(r, site, raw)
 	})
 }
@@ -53,9 +62,10 @@ func (s *Server) checkSitePassword(r *http.Request, site domain.SiteID, raw stri
 	if err := r.Context().Err(); err != nil {
 		return false, err
 	}
-	siteKey := string(site)
-	ipKey := siteKey + "|" + s.clientIP(r)
-	if !s.grantLogins.reserve(limitKey{ipKey, loginMaxFail}, limitKey{siteKey, grantFailsPerSite}) {
+	keys := s.grantLimitKeys(r, site)
+	ipKey, siteKey := keys[0].key, keys[1].key
+	res, ok := s.grantLogins.reserveOne(keys...)
+	if !ok {
 		return false, errTooManyAttempts
 	}
 	verify := s.verifySitePassword
@@ -68,15 +78,32 @@ func (s *Server) checkSitePassword(r *http.Request, site domain.SiteID, raw stri
 	}
 	if err != nil {
 		// No verdict (a timeout waiting for an argon2 slot, a canceled
-		// request): no password was tested, so the attempt is given back.
-		s.grantLogins.refund(ipKey)
-		s.grantLogins.refund(siteKey)
+		// request): no password was tested, so this attempt is given back.
+		s.grantLogins.release(res)
 		return false, err
 	}
+	// The password may have changed or been cleared while its old hash was
+	// being checked; like the form, only the current one opens the site.
+	if current, err := s.Host.Meta.SitePassword(r.Context(), site); err != nil || current.ID != id {
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			// No verdict reaches the client (its request is gone, or the
+			// read failed), so this attempt is given back.
+			s.grantLogins.release(res)
+			return false, err
+		}
+		return false, nil
+	}
 	s.grantLogins.clear(ipKey)
-	s.grantLogins.refund(siteKey)
-	s.sitePasses.add(s.sitePasses.id(site, id, raw))
+	s.grantLogins.release(reservation{at: res.at, keys: []string{siteKey}})
+	s.sitePasses.add(s.sitePasses.id(site, id, s.clientIP(r), raw))
 	return true, nil
+}
+
+// grantLimitKeys are the login form's limit keys for site: this client on
+// this site, then the site as a whole.
+func (s *Server) grantLimitKeys(r *http.Request, site domain.SiteID) []limitKey {
+	siteKey := string(site)
+	return []limitKey{{siteKey + "|" + s.clientIP(r), loginMaxFail}, {siteKey, grantFailsPerSite}}
 }
 
 var errTooManyAttempts = errors.New("too many attempts")
@@ -99,9 +126,10 @@ const (
 
 // passwordCache remembers site passwords that passed argon2, so a script that
 // sends one on every page and asset runs argon2 once. An entry is keyed by
-// HMAC(site, PasswordID, password) under a key made at startup: a new or
-// cleared password has a new or no PasswordID, so it misses on the next
-// request, and the map holds nothing an offline guess could test.
+// HMAC(site, PasswordID, client IP, password) under a key made at startup: a
+// new or cleared password has a new or no PasswordID, so it misses on the next
+// request; an entry answers only the client that verified it; and the map
+// holds nothing an offline guess could test.
 type passwordCache struct {
 	mu       sync.Mutex
 	key      []byte
@@ -126,12 +154,12 @@ func newPasswordCache() *passwordCache {
 	return &passwordCache{key: key, m: map[string]time.Time{}, inflight: map[string]*passwordCheck{}}
 }
 
-func (c *passwordCache) id(site domain.SiteID, pw domain.PasswordID, pass string) string {
+func (c *passwordCache) id(site domain.SiteID, pw domain.PasswordID, client, pass string) string {
 	mac := hmac.New(sha256.New, c.key)
-	mac.Write([]byte(site))
-	mac.Write([]byte{0})
-	mac.Write([]byte(pw))
-	mac.Write([]byte{0})
+	for _, part := range []string{string(site), string(pw), client} {
+		mac.Write([]byte(part))
+		mac.Write([]byte{0})
+	}
 	mac.Write([]byte(pass))
 	return string(mac.Sum(nil))
 }
@@ -139,16 +167,44 @@ func (c *passwordCache) id(site domain.SiteID, pw domain.PasswordID, pass string
 // once answers true for a cached key. Otherwise it runs check, unless a check
 // for the same key is already running, in which case it waits for that one
 // and shares its verdict, so one guess costs one attempt however many requests
-// carry it.
-func (c *passwordCache) once(ctx context.Context, k string, check func() (bool, error)) (bool, error) {
-	c.mu.Lock()
-	if exp, ok := c.m[k]; ok && time.Now().Before(exp) {
-		c.mu.Unlock()
-		return true, nil
-	}
-	if run, ok := c.inflight[k]; ok {
-		run.waiters++
-		c.mu.Unlock()
+// carry it. open, when set, runs that decision only while the client is under
+// its limit (errTooManyAttempts otherwise), atomically with the limit.
+func (c *passwordCache) once(ctx context.Context, k string, open func(decide func()) bool, check func() (bool, error)) (bool, error) {
+	for {
+		var hit, lead bool
+		var run *passwordCheck
+		decide := func() {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			if exp, ok := c.m[k]; ok && time.Now().Before(exp) {
+				hit = true
+				return
+			}
+			if r, ok := c.inflight[k]; ok {
+				r.waiters++
+				run = r
+				return
+			}
+			run = &passwordCheck{done: make(chan struct{})}
+			c.inflight[k] = run
+			lead = true
+		}
+		if open == nil {
+			decide()
+		} else if !open(decide) {
+			return false, errTooManyAttempts
+		}
+		if hit {
+			return true, nil
+		}
+		if lead {
+			run.ok, run.err = check()
+			c.mu.Lock()
+			delete(c.inflight, k)
+			c.mu.Unlock()
+			close(run.done)
+			return run.ok, run.err
+		}
 		select {
 		case <-run.done:
 		case <-ctx.Done():
@@ -158,18 +214,8 @@ func (c *passwordCache) once(ctx context.Context, k string, check func() (bool, 
 			return run.ok, nil
 		}
 		// The verdict is shared; a failure of that request (its IP's limit,
-		// its canceled context) is not, so check again on this one's own.
-		return c.once(ctx, k, check)
+		// its canceled context) is not, so look again on this one's own.
 	}
-	run := &passwordCheck{done: make(chan struct{})}
-	c.inflight[k] = run
-	c.mu.Unlock()
-	run.ok, run.err = check()
-	c.mu.Lock()
-	delete(c.inflight, k)
-	c.mu.Unlock()
-	close(run.done)
-	return run.ok, run.err
 }
 
 func (c *passwordCache) add(k string) {

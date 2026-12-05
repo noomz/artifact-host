@@ -98,7 +98,8 @@ func (s *Server) grantLoginPOST(w http.ResponseWriter, r *http.Request) {
 	}
 	siteKey := string(site.ID)
 	ipKey := siteKey + "|" + s.clientIP(r)
-	if !s.grantLogins.reserve(limitKey{ipKey, loginMaxFail}, limitKey{siteKey, grantFailsPerSite}) {
+	res, ok := s.grantLogins.reserveOne(limitKey{ipKey, loginMaxFail}, limitKey{siteKey, grantFailsPerSite})
+	if !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(int(loginWindow.Seconds())))
 		http.Error(w, "Too many attempts. Try again later.", http.StatusTooManyRequests)
 		return
@@ -131,7 +132,9 @@ func (s *Server) grantLoginPOST(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.grantLogins.clear(ipKey)
-	s.grantLogins.refund(siteKey)
+	// Exactly this login's site entry, not the newest: that may be a Basic
+	// check still running.
+	s.grantLogins.release(reservation{at: res.at, keys: []string{siteKey}})
 	http.SetCookie(w, grantCookie(r, raw, grantSessionTTL))
 	http.Redirect(w, r, safeNext(next), http.StatusSeeOther)
 }

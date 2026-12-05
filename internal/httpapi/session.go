@@ -90,6 +90,7 @@ type loginLimit struct {
 	mu        sync.Mutex
 	fail      map[string][]time.Time
 	lastSweep time.Time
+	lastAt    time.Time // the newest reservation's instant
 }
 
 type limitKey struct {
@@ -109,6 +110,38 @@ func (l *loginLimit) begin(ip string) bool {
 // its limit. Counting before the password check stops concurrent guesses from
 // passing the limit together.
 func (l *loginLimit) reserve(keys ...limitKey) bool {
+	_, ok := l.reserveOne(keys...)
+	return ok
+}
+
+// reservation is one reserve's entries, so release can take back exactly them.
+type reservation struct {
+	at   time.Time
+	keys []string
+}
+
+// release takes back a reservation, exactly its own entries, not the newest:
+// for a check that never ran, so no password was tested.
+func (l *loginLimit) release(res reservation) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, k := range res.keys {
+		ts := l.fail[k]
+		for i, t := range ts {
+			if t.Equal(res.at) {
+				ts = append(ts[:i], ts[i+1:]...)
+				break
+			}
+		}
+		if len(ts) == 0 {
+			delete(l.fail, k)
+		} else {
+			l.fail[k] = ts
+		}
+	}
+}
+
+func (l *loginLimit) reserveOne(keys ...limitKey) (reservation, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if now := time.Now(); now.Sub(l.lastSweep) > loginWindow {
@@ -119,13 +152,36 @@ func (l *loginLimit) reserve(keys ...limitKey) bool {
 	}
 	for _, k := range keys {
 		if len(l.prune(k.key)) >= k.max {
+			return reservation{}, false
+		}
+	}
+	// Each reservation gets its own instant, so release can always tell two
+	// apart, even across a clear of the key in between.
+	now := time.Now()
+	if !now.After(l.lastAt) {
+		now = l.lastAt.Add(time.Nanosecond)
+	}
+	l.lastAt = now
+	res := reservation{at: now}
+	for _, k := range keys {
+		l.fail[k.key] = append(l.fail[k.key], now)
+		res.keys = append(res.keys, k.key)
+	}
+	return res, true
+}
+
+// whileOpen runs fn with the limit locked if no key is at its limit, and
+// reports whether it ran, so what fn decides cannot race a request that fills
+// the limit meanwhile.
+func (l *loginLimit) whileOpen(keys []limitKey, fn func()) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, k := range keys {
+		if len(l.prune(k.key)) >= k.max {
 			return false
 		}
 	}
-	now := time.Now()
-	for _, k := range keys {
-		l.fail[k.key] = append(l.fail[k.key], now)
-	}
+	fn()
 	return true
 }
 

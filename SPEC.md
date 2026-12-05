@@ -35,8 +35,8 @@ Let users name, find, and filter their artifacts.
 - V10: Valid Basic reads exactly like bearer, incl. staying on `/s/`; bad or empty Basic behaves like bad or empty bearer. Basic password trimmed like bearer token. Every `/s/` answer to a token that resolves to an account, errors included, sends `Cache-Control: no-store`.
 - V11: retired 2026-12-05. Trusted-proxy scheme rule reverted: cookie `Secure`/`__Host-` + CSRF origin read `X-Forwarded-Proto` as before 9779040 (any `https` claim only tightens).
 - V12: GET/HEAD on content host whose Basic password = live link token of that site (trimmed) or its password (exact bytes) reads that site like a grant session. Pages only: ⊥ data, ⊥ `/s/`, ⊥ `/v1`, ⊥ writes. No session stored, no challenge. Wrong secret = 401.
-- V13: Each argon2 check = attempt in form limit (5/IP/site, 100/site); check that ran no argon2 refunded. Parallel requests with same secret share one check + its verdict, not each other's errors.
-- V14: Verified passwords cached in memory by HMAC(site, PasswordID, password), ≤1024 entries, ≤10 min. Password change/clear ends access on next request.
+- V13: Each argon2 check = attempt in form limit (5/IP/site, 100/site); check that ran no argon2 refunded. Parallel requests with same secret share one check + its verdict, not each other's errors. Client at its limit gets no cache hit and joins no running check, decided atomically with the limit. A release takes back exactly its own reservation.
+- V14: Verified passwords cached in memory by HMAC(site, PasswordID, client IP, password): an entry answers only the client that verified it. ≤1024 entries, ≤10 min. Password change/clear ends access on next request; a change during the argon2 check opens nothing.
 - V15: Account token tried first; recognized account answers exactly as bearer. Live grant cookie needs no password check.
 
 ## §T

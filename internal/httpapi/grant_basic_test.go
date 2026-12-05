@@ -343,7 +343,7 @@ func TestPasswordCheckSharesOnlyVerdicts(t *testing.T) {
 		var checks atomic.Int32
 		started, release := make(chan struct{}), make(chan struct{})
 		go func() {
-			_, _ = c.once(context.Background(), "k", func() (bool, error) {
+			_, _ = c.once(context.Background(), "k", nil, func() (bool, error) {
 				checks.Add(1)
 				close(started)
 				<-release
@@ -355,7 +355,7 @@ func TestPasswordCheckSharesOnlyVerdicts(t *testing.T) {
 		var ok bool
 		var err error
 		go func() {
-			ok, err = c.once(context.Background(), "k", func() (bool, error) { checks.Add(1); return true, nil })
+			ok, err = c.once(context.Background(), "k", nil, func() (bool, error) { checks.Add(1); return true, nil })
 			close(done)
 		}()
 		waitForWaiter(t, c, "k")
@@ -390,14 +390,14 @@ func TestCanceledBasicSpendsNoAttempt(t *testing.T) {
 	c := newPasswordCache()
 	started, release := make(chan struct{}), make(chan struct{})
 	go func() {
-		_, _ = c.once(context.Background(), "k", func() (bool, error) { close(started); <-release; return false, context.Canceled })
+		_, _ = c.once(context.Background(), "k", nil, func() (bool, error) { close(started); <-release; return false, context.Canceled })
 	}()
 	<-started
 	ctx, cancel := context.WithCancel(context.Background())
 	var ran atomic.Bool
 	done := make(chan error)
 	go func() {
-		_, err := c.once(ctx, "k", func() (bool, error) { ran.Store(true); return true, nil })
+		_, err := c.once(ctx, "k", nil, func() (bool, error) { ran.Store(true); return true, nil })
 		done <- err
 	}()
 	waitForWaiter(t, c, "k")
@@ -487,5 +487,195 @@ func TestBasicCheckErrorRefundsAttempt(t *testing.T) {
 	f.srv.grantLogins.mu.Unlock()
 	if n != 0 {
 		t.Errorf("%d attempts kept after checks that never ran, want 0", n)
+	}
+}
+
+// basicGetFrom is basicGet from a client the proxy names in X-Forwarded-For.
+func (f *contentFixture) basicGetFrom(site domain.SiteID, pass, ip string) *httptest.ResponseRecorder {
+	f.t.Helper()
+	return f.do(contentReq{host: hostOf(site), path: "/", headers: map[string]string{
+		"Authorization": basic("agent", pass), "X-Forwarded-For": ip,
+	}})
+}
+
+// A client at the limit is refused before the cache is consulted, so a cache
+// another client keeps warm cannot answer its guesses: a hit would say "right".
+func TestBasicCacheHitStillLimited(t *testing.T) {
+	f := newContentFixture(t)
+	site := f.site()
+	f.setPassword(site, sitePW)
+	const owner, attacker = "198.51.100.1", "198.51.100.66"
+	if w := f.basicGetFrom(site, sitePW, owner); w.Code != http.StatusOK {
+		t.Fatalf("owner warms the cache: %d", w.Code)
+	}
+	for range loginMaxFail {
+		f.basicGetFrom(site, "guess", attacker)
+	}
+	if w := f.basicGetFrom(site, sitePW, attacker); w.Code != http.StatusTooManyRequests {
+		t.Errorf("limited client with the cached right password: %d, want 429", w.Code)
+	}
+	if w := f.basicGetFrom(site, sitePW, owner); w.Code != http.StatusOK {
+		t.Errorf("owner still reads from the cache: %d, want 200", w.Code)
+	}
+}
+
+// A password changed while its old value is being checked does not open the
+// site: the check must still match the current password when it ends.
+func TestBasicPasswordChangedDuringCheck(t *testing.T) {
+	f := newContentFixture(t)
+	site := f.site()
+	f.setPassword(site, sitePW)
+	changed := false
+	f.srv.verifySitePassword = func(ctx context.Context, s domain.SiteID, pw string) (domain.PasswordID, error) {
+		id, err := f.srv.Host.VerifyPassword(ctx, s, pw)
+		if !changed {
+			changed = true
+			f.setPassword(site, "the new password")
+		}
+		return id, err
+	}
+	if w := f.basicGet(site, "/", sitePW); w.Code != http.StatusUnauthorized {
+		t.Errorf("old password verified while it was replaced: %d, want 401", w.Code)
+	}
+	if w := f.basicGet(site, "/", sitePW); w.Code != http.StatusUnauthorized {
+		t.Errorf("old password afterwards: %d, want 401 (not cached)", w.Code)
+	}
+	if w := f.basicGet(site, "/", "the new password"); w.Code != http.StatusOK {
+		t.Errorf("new password: %d, want 200", w.Code)
+	}
+}
+
+// release takes back exactly the attempt it reserved, not the newest one.
+func TestLoginLimitReleaseExact(t *testing.T) {
+	l := newLoginLimit()
+	first, ok := l.reserveOne(limitKey{"k", 5})
+	if !ok {
+		t.Fatal("first reserve refused")
+	}
+	time.Sleep(time.Millisecond)
+	if _, ok := l.reserveOne(limitKey{"k", 5}); !ok {
+		t.Fatal("second reserve refused")
+	}
+	second := l.fail["k"][1]
+	l.release(first)
+	if got := l.fail["k"]; len(got) != 1 || !got[0].Equal(second) {
+		t.Errorf("after releasing the first: %v, want only the second %v", got, second)
+	}
+}
+
+// At its last allowed attempt, a client's parallel reads with the right
+// password may be refused while the check that took that attempt runs (a client
+// at the limit joins no check), but that check opens the site and clears the
+// client's failures, so the next read succeeds.
+func TestBasicParallelReadsAtLastAttempt(t *testing.T) {
+	f := newContentFixture(t)
+	site := f.site()
+	f.setPassword(site, sitePW)
+	const ip = "198.51.100.7"
+	for range loginMaxFail - 1 {
+		f.basicGetFrom(site, "guess", ip)
+	}
+	const readers = 4
+	codes := make([]int, readers)
+	var wg sync.WaitGroup
+	for i := range readers {
+		wg.Add(1)
+		go func() { defer wg.Done(); codes[i] = f.basicGetFrom(site, sitePW, ip).Code }()
+	}
+	wg.Wait()
+	ok := 0
+	for i, c := range codes {
+		switch c {
+		case http.StatusOK:
+			ok++
+		case http.StatusTooManyRequests:
+		default:
+			t.Errorf("reader %d: %d, want 200 or 429", i, c)
+		}
+	}
+	if ok == 0 {
+		t.Error("no reader got through, want the leading check to open the site")
+	}
+	if w := f.basicGetFrom(site, sitePW, ip); w.Code != http.StatusOK {
+		t.Errorf("read after the check succeeded: %d, want 200", w.Code)
+	}
+}
+
+// A cache entry belongs to the client that verified it: another client's
+// guesses never hit it, at the limit or not.
+func TestBasicCacheIsPerClient(t *testing.T) {
+	f := newContentFixture(t)
+	site := f.site()
+	f.setPassword(site, sitePW)
+	n := f.countVerifies()
+	f.basicGetFrom(site, sitePW, "198.51.100.1")
+	f.basicGetFrom(site, sitePW, "198.51.100.1")
+	if *n != 1 {
+		t.Fatalf("one client, two reads: %d checks, want 1", *n)
+	}
+	f.basicGetFrom(site, sitePW, "198.51.100.2")
+	if *n != 2 {
+		t.Errorf("a second client's read: %d checks, want 2 (its own check)", *n)
+	}
+}
+
+// Reservations made in the same instant stay distinct, so release can never
+// take back another request's attempt.
+func TestLoginLimitReservationsAreDistinct(t *testing.T) {
+	l := newLoginLimit()
+	var all []reservation
+	for range 50 {
+		r, ok := l.reserveOne(limitKey{"k", 1000})
+		if !ok {
+			t.Fatal("reserve refused")
+		}
+		all = append(all, r)
+	}
+	seen := map[time.Time]bool{}
+	for _, r := range all {
+		if seen[r.at] {
+			t.Fatalf("two reservations share the instant %v", r.at)
+		}
+		seen[r.at] = true
+	}
+}
+
+// Clients behind one IP share its limit: once it is reached, even a password
+// another client on that IP has warmed in the cache is refused, as the form
+// refuses it.
+func TestBasicSharedIPCacheStillLimited(t *testing.T) {
+	f := newContentFixture(t)
+	site := f.site()
+	f.setPassword(site, sitePW)
+	const nat = "198.51.100.50"
+	if w := f.basicGetFrom(site, sitePW, nat); w.Code != http.StatusOK {
+		t.Fatalf("viewer warms the cache: %d", w.Code)
+	}
+	for range loginMaxFail {
+		f.basicGetFrom(site, "guess", nat)
+	}
+	if w := f.basicGetFrom(site, sitePW, nat); w.Code != http.StatusTooManyRequests {
+		t.Errorf("right password from an IP at the limit, cache warm: %d, want 429", w.Code)
+	}
+}
+
+// A check canceled after argon2 but before its result is used keeps no attempt.
+func TestBasicCancelAfterCheckKeepsNoAttempt(t *testing.T) {
+	f := newContentFixture(t)
+	site := f.site()
+	f.setPassword(site, sitePW)
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Host = hostOf(site)
+	ctx, cancel := context.WithCancel(r.Context())
+	f.srv.verifySitePassword = func(c context.Context, s domain.SiteID, pw string) (domain.PasswordID, error) {
+		id, err := f.srv.Host.VerifyPassword(c, s, pw)
+		cancel() // gone after argon2, before the password ID is read again
+		return id, err
+	}
+	if ok, err := f.srv.checkSitePassword(r.WithContext(ctx), site, sitePW); ok || err == nil {
+		t.Errorf("canceled after argon2: ok %v err %v, want false with an error", ok, err)
+	}
+	if n := len(f.srv.grantLogins.fail[string(site)]); n != 0 {
+		t.Errorf("%d attempts kept, want 0", n)
 	}
 }

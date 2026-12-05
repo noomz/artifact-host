@@ -156,6 +156,11 @@ check "content host, link token -u" 200 "$(creq / -u "x:$link_tok")"
 printf 'basic-live-new-password' | ARTIFACT_HOST_TOKEN=$tok "$ah" password set "$granted" --stdin >/dev/null
 check "content host, old password after change: 401" 401 "$(creq / -u "agent:basic-live-password")"
 check "content host, new password" 200 "$(creq / -u "agent:basic-live-new-password")"
+# The documented way: a chmod 600 curl config file, quoted, so spaces work.
+printf 'basic live spaced password' | ARTIFACT_HOST_TOKEN=$tok "$ah" password set "$granted" --stdin >/dev/null
+printf 'user = "x:basic live spaced password"\n' >"$work/curlrc"
+chmod 600 "$work/curlrc"
+check "content host, spaced password via curl -K (as documented)" 200 "$(creq / -K "$work/curlrc")"
 # Last, since it leaves this IP limited: 5 wrong tries, then 429.
 for i in 1 2 3 4 5; do creq / -u "agent:wrong-$i" >/dev/null; done
 check "content host, 6th wrong try: 429" 429 "$(creq / -u "agent:wrong-6")"
