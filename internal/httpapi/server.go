@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"archive/tar"
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
@@ -37,8 +38,12 @@ type Server struct {
 	sessions       *sessionStore
 	logins         *loginLimit
 	grantLogins    *loginLimit
-	searches       *searchGate
-	dataGate       *dataGate
+	sitePasses     *passwordCache
+	// verifySitePassword checks a site password with argon2. Nil means
+	// Host.VerifyPassword; tests set it to count the checks.
+	verifySitePassword func(context.Context, domain.SiteID, string) (domain.PasswordID, error)
+	searches           *searchGate
+	dataGate           *dataGate
 }
 
 func New(h *sites.Host, admin, baseURL string) *Server {
@@ -52,6 +57,7 @@ func New(h *sites.Host, admin, baseURL string) *Server {
 		sessions:    newSessionStore(),
 		logins:      newLoginLimit(),
 		grantLogins: newLoginLimit(),
+		sitePasses:  newPasswordCache(),
 		searches:    newSearchGate(),
 		dataGate:    newDataGate(),
 	}
@@ -479,11 +485,17 @@ func credential(r *http.Request) (string, bool) {
 	if t, ok := bearer(r); ok {
 		return t, true
 	}
+	return basicPassword(r)
+}
+
+// basicPassword is the trimmed password field of HTTP Basic on a read (GET,
+// HEAD), as bearer trims its token. A write never has one.
+func basicPassword(r *http.Request) (string, bool) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return "", false
 	}
 	_, pass, ok := r.BasicAuth()
-	pass = strings.TrimSpace(pass) // as bearer trims its token
+	pass = strings.TrimSpace(pass)
 	if !ok || pass == "" {
 		return "", false
 	}

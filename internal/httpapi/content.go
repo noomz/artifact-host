@@ -189,7 +189,7 @@ func (s *Server) serveContent(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	} else if allowed, err := s.contentAllowed(r, site.ID, chain); err != nil {
-		writeErr(w, err)
+		writeAccessErr(w, err)
 		return
 	} else if !allowed {
 		// Same redirect for every grant type, so it does not reveal which exist.
@@ -210,9 +210,12 @@ func (s *Server) serveContent(w http.ResponseWriter, r *http.Request) {
 }
 
 // contentAllowed reports whether the request may read the site at the head
-// of chain, through a bearer token or a grant session. It checks the database
-// on every request, so revocation, expiry, password change, and site delete
-// apply to the next request.
+// of chain, through an account token, a grant session, or a Basic password
+// that is this site's link token or password (basicGrant). It checks the
+// database on every request, so revocation, expiry, password change, and site
+// delete apply to the next request. A Basic password that is no account token,
+// link token, or password of the site is ErrUnauthorized, a 401 a script can
+// see, never a challenge.
 func (s *Server) contentAllowed(r *http.Request, site domain.SiteID, chain []domain.Node) (bool, error) {
 	actor, err := s.optionalPrincipal(r)
 	if errors.Is(err, domain.ErrUnauthorized) {
@@ -224,7 +227,28 @@ func (s *Server) contentAllowed(r *http.Request, site domain.SiteID, chain []dom
 	if err != nil {
 		return false, err
 	}
-	return domain.Access(actor, chain, grant), nil
+	if domain.Access(actor, chain, grant) {
+		return true, nil
+	}
+	// The raw Basic password, since a site password is its exact bytes and may
+	// be all spaces; tokens are trimmed inside basicGrant.
+	_, raw, ok := r.BasicAuth()
+	if !ok || raw == "" {
+		return false, nil
+	}
+	// A token of a real account is never a link token or a password, and it
+	// answers as the same token sent as bearer does: the form.
+	if actor != nil {
+		return false, nil
+	}
+	granted, err := s.basicGrant(r, site, strings.TrimSpace(raw))
+	if err != nil {
+		return false, err
+	}
+	if granted && domain.Access(nil, chain, domain.WithGrant) {
+		return true, nil
+	}
+	return false, domain.ErrUnauthorized
 }
 
 // grantState reports whether the request carries a live grant session for

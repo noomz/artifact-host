@@ -3,7 +3,9 @@
 # from this checkout, starts MinIO in Docker, publishes an owner-only, a granted
 # and a public site, then drives every Basic rule with curl -u: the token in the
 # password field reads like a bearer token, never writes, never opens /admin,
-# and the server never sends a Basic challenge. Exits 1 if any check fails.
+# and the server never sends a Basic challenge. On the content host, the
+# site's password or a share link token as the Basic password reads that site.
+# Exits 1 if any check fails.
 #
 # Usage: scripts/basic-live.sh
 # Env: AH_LIVE_MINIO_PORT (default 19320), AH_LIVE_PORT (default 19321).
@@ -132,6 +134,31 @@ check "POST /v1/users with -u admin" 401 "$(req POST /v1/users -u "x:$admin" -H 
 check "PATCH site with -u" 401 "$(req PATCH "/v1/sites/$priv" -u "x:$tok" -H 'Content-Type: application/json' -d '{"visibility":"public"}')"
 check "DELETE site with -u" 401 "$(req DELETE "/v1/sites/$priv" -u "x:$tok")"
 check "site survives the -u DELETE" 200 "$(req GET "/s/$priv/" -u "x:$tok")"
+
+# Content host: the site's own password or a live share link token as the
+# Basic password reads that site; nothing else does.
+ch="http://$granted.$zone:$port"
+res="--resolve $granted.$zone:$port:127.0.0.1"
+creq() {
+	path=$1
+	shift
+	# shellcheck disable=SC2086
+	curl -sS --noproxy '*' $res -D "$work/head" -o "$work/body" -w '%{http_code}' "$@" "$ch$path" || echo "curl-exit-$?"
+}
+check "content host, no Basic: password form" 303 "$(creq /)" "Location=/__ah/login?next=%2F"
+check "content host, site password -u" 200 "$(creq / -u "agent:basic-live-password")" "WWW-Authenticate="
+grep -q basic-live "$work/body" || { echo "FAIL content host body" >&2; failed=1; }
+check "content host, site password again (cached)" 200 "$(creq / -u "agent:basic-live-password")"
+check "content host, wrong password -u: 401" 401 "$(creq / -u "agent:not-the-password")" "WWW-Authenticate="
+check "content host, account token -u" 200 "$(creq / -u "x:$tok")"
+link_tok=$(ARTIFACT_HOST_TOKEN=$tok "$ah" link create "$granted" | jq -er .url | sed 's#.*/##')
+check "content host, link token -u" 200 "$(creq / -u "x:$link_tok")"
+printf 'basic-live-new-password' | ARTIFACT_HOST_TOKEN=$tok "$ah" password set "$granted" --stdin >/dev/null
+check "content host, old password after change: 401" 401 "$(creq / -u "agent:basic-live-password")"
+check "content host, new password" 200 "$(creq / -u "agent:basic-live-new-password")"
+# Last, since it leaves this IP limited: 5 wrong tries, then 429.
+for i in 1 2 3 4 5; do creq / -u "agent:wrong-$i" >/dev/null; done
+check "content host, 6th wrong try: 429" 429 "$(creq / -u "agent:wrong-6")"
 
 if [ "$failed" -ne 0 ]; then
 	echo "basic_live_FAILED" >&2
