@@ -3,7 +3,7 @@
 # Does not print secrets. Admin token lands only in /opt/artifact-host/.env on the host.
 set -euo pipefail
 
-HOST="${PROXY_A_SSH:-ubuntu@52.74.112.181}"
+HOST="${PROXY_A_SSH:-ubuntu@artifacts.noomz.space}"
 USER_NAME=artifact-host-proxy-a
 BUCKET=noomz-artifact-host
 POLICY_NAME=artifact-host-s3

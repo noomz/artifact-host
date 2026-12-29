@@ -3,7 +3,7 @@
 # Requires that HEAD is already on origin (git push).
 set -euo pipefail
 
-HOST="${PROXY_A_SSH:-ubuntu@52.74.112.181}"
+HOST="${PROXY_A_SSH:-ubuntu@artifacts.noomz.space}"
 HERE=$(cd "$(dirname "$0")" && pwd)
 SHA=$(git -C "$HERE/.." rev-parse HEAD)
 
