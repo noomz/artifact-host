@@ -7,7 +7,7 @@
 # record DNS-01 needs.
 set -euo pipefail
 
-HOST="${PROXY_A_SSH:-ubuntu@52.74.112.181}"
+HOST="${PROXY_A_SSH:-ubuntu@artifacts.noomz.space}"
 HOST_IP="${HOST#*@}"
 USER_NAME=artifact-host-certbot
 POLICY_NAME=certbot-dns-01
